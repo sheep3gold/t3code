@@ -2434,3 +2434,83 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 });
+
+describe("changeRequestsCreatedBy", () => {
+  it("returns nothing when no create command ran", () => {
+    assert.deepStrictEqual(
+      PullRequestSyncReactor.changeRequestsCreatedBy(
+        "git push origin main",
+        "https://github.com/o/r/pull/12\n",
+      ),
+      [],
+    );
+  });
+
+  it("keeps a URL the create command printed on its own line", () => {
+    const created = PullRequestSyncReactor.changeRequestsCreatedBy(
+      "gh pr create --fill",
+      "\nhttps://github.com/o/r/pull/12\n",
+    );
+    assert.strictEqual(created.length, 1);
+    assert.strictEqual(created[0]?.url, "https://github.com/o/r/pull/12");
+  });
+
+  it("ignores a URL embedded in a longer line", () => {
+    assert.deepStrictEqual(
+      PullRequestSyncReactor.changeRequestsCreatedBy(
+        "gh pr create",
+        "Created https://github.com/o/r/pull/12 now\n",
+      ),
+      [],
+    );
+  });
+
+  it("drops a change request the command already named, so it existed before it ran", () => {
+    assert.deepStrictEqual(
+      PullRequestSyncReactor.changeRequestsCreatedBy(
+        "gh pr view 12 && gh pr create",
+        "https://github.com/o/r/pull/12\n",
+      ),
+      [],
+    );
+  });
+
+  it("drops everything when another command lists change requests", () => {
+    assert.deepStrictEqual(
+      PullRequestSyncReactor.changeRequestsCreatedBy(
+        "gh pr list; gh pr create",
+        "https://github.com/o/r/pull/12\n",
+      ),
+      [],
+    );
+  });
+
+  it("does not run a create command quoted as text", () => {
+    assert.deepStrictEqual(
+      PullRequestSyncReactor.changeRequestsCreatedBy(
+        'echo "gh pr create"',
+        "https://github.com/o/r/pull/12\n",
+      ),
+      [],
+    );
+  });
+
+  it("keeps only URLs from the host whose create command ran", () => {
+    const created = PullRequestSyncReactor.changeRequestsCreatedBy(
+      "gh pr create",
+      "https://gitlab.com/o/r/-/merge_requests/5\nhttps://github.com/o/r/pull/12\n",
+    );
+    assert.strictEqual(created.length, 1);
+    assert.strictEqual(created[0]?.url, "https://github.com/o/r/pull/12");
+  });
+
+  it("returns nothing when more URLs appear than create commands ran", () => {
+    assert.deepStrictEqual(
+      PullRequestSyncReactor.changeRequestsCreatedBy(
+        "gh pr create",
+        "https://github.com/o/r/pull/12\nhttps://github.com/o/r/pull/13\n",
+      ),
+      [],
+    );
+  });
+});
