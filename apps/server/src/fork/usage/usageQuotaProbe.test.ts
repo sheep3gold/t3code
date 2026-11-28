@@ -11,6 +11,7 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import {
   antigravityProfileDirectory,
   clearUsageQuotaProbeCache,
+  grokBillingToLimits,
   readInstanceUsageLimits,
 } from "./usageQuotaProbe.ts";
 
@@ -741,4 +742,98 @@ describe("usageQuotaProbe", () => {
       ),
     );
   });
+
+  it.effect("grok billing body becomes one weekly window", () =>
+    Effect.sync(() => {
+      const limits = grokBillingToLimits(
+        {
+          config: {
+            creditUsagePercent: 1,
+            currentPeriod: {
+              type: "USAGE_PERIOD_TYPE_WEEKLY",
+              start: "2026-11-25T05:22:04.939+00:00",
+              end: "2026-12-02T05:22:04.939+00:00",
+            },
+            prepaidBalance: { val: 0 },
+          },
+        },
+        "2026-11-28T08:00:00.000Z",
+      );
+      assert.strictEqual(limits?.windows.length, 1);
+      assert.strictEqual(limits?.windows[0]?.id, "subscription");
+      assert.strictEqual(limits?.windows[0]?.kind, "weekly");
+      assert.strictEqual(limits?.windows[0]?.label, "本周额度");
+      assert.strictEqual(limits?.windows[0]?.usedPercent, 1);
+      assert.strictEqual(limits?.windows[0]?.resetsAt, "2026-12-02T05:22:04.939Z");
+      assert.strictEqual(limits?.windows[0]?.windowDurationMins, 7 * 24 * 60);
+      assert.isNull(
+        grokBillingToLimits({ config: { prepaidBalance: { val: 0 } } }, "2026-11-28T08:00:00.000Z"),
+      );
+      const omitted = grokBillingToLimits(
+        {
+          config: {
+            currentPeriod: {
+              type: "USAGE_PERIOD_TYPE_MONTHLY",
+              start: "2026-11-01T00:00:00.000Z",
+              end: "2026-12-01T00:00:00.000Z",
+            },
+          },
+        },
+        "2026-11-28T08:00:00.000Z",
+      );
+      assert.strictEqual(omitted?.windows[0]?.kind, "monthly");
+      assert.strictEqual(omitted?.windows[0]?.usedPercent, 0);
+    }),
+  );
+
+  it.effect("grok probe reports a missing login instead of calling upstream", () =>
+    Effect.gen(function* () {
+      clearUsageQuotaProbeCache();
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      const settings = {
+        providerInstances: { grok: { driver: "grok", config: { homePath: home } } },
+      } as never;
+      const limits = yield* readInstanceUsageLimits(settings, "grok");
+      assert.strictEqual(limits?.unavailable?.reason, "probeFailed");
+      assert.strictEqual(limits?.windows.length, 0);
+      assert.include(limits?.unavailable?.message ?? "", "auth.json");
+    }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
+
+  it.effect("grok probe leaves API-key logins unsupported", () =>
+    Effect.gen(function* () {
+      clearUsageQuotaProbeCache();
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.writeFileString(
+        path.join(home, "auth.json"),
+        JSON.stringify({
+          "https://accounts.x.ai/sign-in": { key: "sk-test", auth_mode: "api_key", email: "a@b.c" },
+        }),
+      );
+      const settings = {
+        providerInstances: { grok: { driver: "grok", config: { homePath: home } } },
+      } as never;
+      const limits = yield* readInstanceUsageLimits(settings, "grok");
+      assert.strictEqual(limits?.unavailable?.reason, "unsupported");
+      assert.strictEqual(limits?.windows.length, 0);
+    }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
+
+  it.effect("cursor instances probe Grok Build billing instead of Cursor dashboard", () =>
+    Effect.gen(function* () {
+      clearUsageQuotaProbeCache();
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      const settings = {
+        providerInstances: { cursor: { driver: "cursor", config: { grokQuotaHome: home } } },
+      } as never;
+      const limits = yield* readInstanceUsageLimits(settings, "cursor");
+      assert.strictEqual(limits?.unavailable?.reason, "probeFailed");
+      assert.strictEqual(limits?.windows.length, 0);
+      assert.include(limits?.unavailable?.message ?? "", "auth.json");
+    }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
 });

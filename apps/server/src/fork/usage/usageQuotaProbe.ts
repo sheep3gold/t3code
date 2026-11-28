@@ -7,6 +7,7 @@
  * @module fork/usage/usageQuotaProbe
  */
 import {
+  type ProviderInstanceId,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type ServerSettings,
@@ -1232,6 +1233,136 @@ const antigravityProbe = Effect.fn("UsageQuotaProbe.antigravityProbe")(function*
   return { checkedAt, windows } satisfies ServerProviderUsageLimits;
 });
 
+/* Grok Build subscription (`cli-chat-proxy` billing): Node fetch ignores
+ * HTTPS_PROXY here, so this probe rides the mihomo CONNECT exit like the
+ * other quotas. Fork cursor instances reuse it for the shared quota. */
+
+const GROK_BILLING_HOST = "cli-chat-proxy.grok.com";
+const GROK_BILLING_PATH = "/v1/billing?format=credits";
+const GROK_AUTH_FILE = "auth.json";
+/** Account ids the Grok CLI writes. Never pick an arbitrary extra entry. */
+const GROK_ACCOUNT_KEYS = [
+  "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828",
+  "https://accounts.x.ai/sign-in",
+] as const;
+const GROK_CUSTOM_CONFIG =
+  /^\s*(?:\[\[?\s*)?["']?(?:auth|grok_com_config|endpoints)["']?\s*[.\]=]/m;
+
+const grokPeriodKind = (
+  periodType: string,
+): { readonly kind: ServerProviderUsageWindow["kind"]; readonly label: string } =>
+  periodType === "WEEKLY"
+    ? { kind: "weekly", label: "本周额度" }
+    : periodType === "MONTHLY"
+      ? { kind: "monthly", label: "本月额度" }
+      : { kind: "other", label: "订阅额度" };
+
+/** Maps a `/v1/billing?format=credits` body onto one subscription window. */
+export const grokBillingToLimits = (
+  document: unknown,
+  checkedAt: string,
+): ServerProviderUsageLimits | null => {
+  const config =
+    typeof document === "object" && document !== null
+      ? (document as { config?: unknown }).config
+      : undefined;
+  if (typeof config !== "object" || config === null) return null;
+  const record = config as {
+    creditUsagePercent?: unknown;
+    currentPeriod?: { type?: unknown; start?: unknown; end?: unknown };
+  };
+  const period = record.currentPeriod;
+  const periodType =
+    typeof period?.type === "string" ? period.type.replace(/^USAGE_PERIOD_TYPE_/, "") : "";
+  const { kind, label } = grokPeriodKind(periodType);
+  const start = typeof period?.start === "string" ? Date.parse(period.start) : Number.NaN;
+  const end = typeof period?.end === "string" ? Date.parse(period.end) : Number.NaN;
+  let usedPercent = record.creditUsagePercent;
+  if (
+    (typeof usedPercent !== "number" || !Number.isFinite(usedPercent)) &&
+    (kind === "weekly" || kind === "monthly") &&
+    start < end
+  ) {
+    // Grok omits a zero percentage while retaining the subscription period.
+    usedPercent = 0;
+  }
+  if (typeof usedPercent !== "number" || !Number.isFinite(usedPercent)) return null;
+  const windowDurationMins =
+    Number.isFinite(start) && end > start ? Math.round((end - start) / 60_000) : 0;
+  const window: ServerProviderUsageWindow = {
+    id: "subscription",
+    kind,
+    label,
+    usedPercent: Math.round(Math.max(0, Math.min(100, usedPercent)) * 10) / 10,
+    ...(Number.isFinite(end) ? { resetsAt: DateTime.formatIso(DateTime.makeUnsafe(end)) } : {}),
+    ...(windowDurationMins > 0 ? { windowDurationMins } : {}),
+  };
+  return { checkedAt, windows: [window] };
+};
+
+const grokProbe = Effect.fn("UsageQuotaProbe.grokProbe")(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  home: string,
+) {
+  const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  for (const name of ["config.toml", "managed_config.toml", "requirements.toml"]) {
+    const config = yield* fileSystem.readFileString(path.join(home, name)).pipe(
+      Effect.catchTags({
+        PlatformError: (error) =>
+          error.reason._tag === "NotFound" ? Effect.succeed("") : Effect.fail(error),
+      }),
+      Effect.mapError(probeError("grok")),
+    );
+    if (GROK_CUSTOM_CONFIG.test(config)) {
+      return {
+        checkedAt,
+        windows: [],
+        unavailable: {
+          reason: "unsupported" as const,
+          message: "Grok 使用了自定义登录，页面不探测这份额度",
+        },
+      } satisfies ServerProviderUsageLimits;
+    }
+  }
+  const contents = yield* fileSystem.readFileString(path.join(home, GROK_AUTH_FILE)).pipe(
+    Effect.catchTags({
+      PlatformError: (error) =>
+        error.reason._tag === "NotFound" ? Effect.succeed("") : Effect.fail(error),
+    }),
+    Effect.mapError(probeError("grok")),
+  );
+  if (contents.trim().length === 0) {
+    return windowUnavailable(checkedAt, "Grok 未登录，没有 auth.json");
+  }
+  const parsed = yield* decodeJson(contents).pipe(Effect.mapError(probeError("grok")));
+  const accounts =
+    typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+  const credential = GROK_ACCOUNT_KEYS.map((key) => accounts[key]).find(
+    (value): value is { key?: unknown; auth_mode?: unknown } =>
+      typeof value === "object" && value !== null,
+  );
+  if (credential?.auth_mode === "api_key") {
+    return {
+      checkedAt,
+      windows: [],
+      unavailable: {
+        reason: "unsupported" as const,
+        message: "Grok API key 没有订阅额度窗口",
+      },
+    } satisfies ServerProviderUsageLimits;
+  }
+  const token = typeof credential?.key === "string" ? credential.key.trim() : "";
+  if (token.length === 0) {
+    return windowUnavailable(checkedAt, "Grok 登录态里没有会话令牌");
+  }
+  const document = yield* getJsonViaProxy("grok", GROK_BILLING_HOST, GROK_BILLING_PATH, token);
+  return (
+    grokBillingToLimits(document, checkedAt) ??
+    windowUnavailable(checkedAt, "Grok 账单接口没有可显示的额度")
+  );
+});
+
 /* Instance wiring + cache                                              */
 
 type ProbeKind =
@@ -1245,7 +1376,8 @@ type ProbeKind =
   | "factory"
   | "minimax"
   | "antigravity"
-  | "kiro";
+  | "kiro"
+  | "grok";
 
 const HOME_ENV_BY_DRIVER: Record<string, string> = {
   claudeAgent: "CLAUDE_CONFIG_DIR",
@@ -1296,6 +1428,31 @@ const instanceEnvVariable = (settings: ServerSettings, instanceKey: string, name
     }
   }
   return null;
+};
+
+/** Grok Build billing; cursor on this fork rides the same subscription. */
+const resolveGrokQuotaHome = (
+  settings: ServerSettings,
+  instanceKey: string,
+  instance: NonNullable<ServerSettings["providerInstances"][ProviderInstanceId]>,
+): string | null => {
+  const config = (instance.config ?? {}) as { homePath?: unknown; grokQuotaHome?: unknown };
+  if (typeof config.grokQuotaHome === "string" && config.grokQuotaHome.trim().length > 0) {
+    return config.grokQuotaHome.trim();
+  }
+  if (instance.driver === "grok") {
+    const configHome = config.homePath;
+    if (typeof configHome === "string" && configHome.trim().length > 0) {
+      return configHome.trim();
+    }
+  }
+  return (
+    instanceEnvVariable(settings, instanceKey, "GROK_HOME") ??
+    (process.env.GROK_HOME?.trim() ||
+      (typeof process.env.HOME === "string" && process.env.HOME.length > 0
+        ? NodePath.join(process.env.HOME, ".grok")
+        : null))
+  );
 };
 
 const probeForInstance = (
@@ -1351,6 +1508,10 @@ const probeForInstance = (
       home: null,
       ...(etcdKey !== undefined ? { etcdKey } : {}),
     };
+  }
+  if (instance?.driver === "grok" || instance?.driver === "cursor") {
+    const home = resolveGrokQuotaHome(settings, instanceKey, instance);
+    return { kind: "grok", home };
   }
   if (instance !== undefined && (instanceKey === "kiro" || instance.driver === "acpRegistry")) {
     const configCommandPath = ((instance?.config ?? {}) as { commandPath?: unknown }).commandPath;
@@ -1424,12 +1585,14 @@ export const readInstanceUsageLimits = Effect.fn("usageQuotaProbe.readInstanceUs
                           ? kiroProbe(client, probe.home, probe.commandPath)
                           : probe.kind === "glmCoding" && probe.home !== null
                             ? glmCodingProbe(client, fileSystem, path, probe.home)
-                            : Effect.fail(
-                                new UsageQuotaProbeError({
-                                  probe: probe.kind,
-                                  detail: "instance home could not be resolved",
-                                }),
-                              );
+                            : probe.kind === "grok" && probe.home !== null
+                              ? grokProbe(fileSystem, path, probe.home)
+                              : Effect.fail(
+                                  new UsageQuotaProbeError({
+                                    probe: probe.kind,
+                                    detail: "instance home could not be resolved",
+                                  }),
+                                );
 
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const limits = yield* run.pipe(
