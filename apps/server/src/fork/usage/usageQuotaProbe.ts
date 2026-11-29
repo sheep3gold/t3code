@@ -1009,6 +1009,8 @@ interface AntigravityQuotaBucket {
   readonly window?: string;
   readonly resetTime?: string;
   readonly remainingFraction?: number;
+  readonly displayName?: string;
+  readonly disabled?: boolean;
 }
 
 interface AntigravityQuotaGroup {
@@ -1020,8 +1022,17 @@ const ANTIGRAVITY_TOKEN_FILE = "antigravity-acp/acp_token.json";
 /** The 1.5 CLI keeps its sign-in here when file storage is forced; it stores no
  * OAuth client, so the access token can only be used as-is until it expires. */
 const ANTIGRAVITY_CLI_TOKEN_FILE = "antigravity-acp/antigravity-oauth-token";
-/** Code Assist rejects quota reads without a client user agent (403 SUBSCRIPTION_REQUIRED). */
-const ANTIGRAVITY_USER_AGENT = "antigravity/1.1.1 linux/amd64";
+/**
+ * Code Assist rejects a missing user agent. `antigravity/1.1.1` is accepted
+ * but omits the Gemini pools.
+ */
+const ANTIGRAVITY_USER_AGENT =
+  "antigravity/hub/2.24.0 (aidev_client; os_type=linux; arch=x64; cl=963137146)";
+/** Pooled 5h/weekly windows live on the daily host. The stable host is the fallback. */
+const ANTIGRAVITY_QUOTA_HOSTS = [
+  "daily-cloudcode-pa.googleapis.com",
+  "cloudcode-pa.googleapis.com",
+] as const;
 
 /* Kiro (CodeWhisperer GetUsageLimits)                                 */
 
@@ -1100,20 +1111,111 @@ const kiroProbe = Effect.fn("UsageQuotaProbe.kiroProbe")(function* (
   return { checkedAt, windows } satisfies ServerProviderUsageLimits;
 });
 
-const antigravityGroupName = (displayName: string | undefined): string =>
-  displayName === undefined
-    ? "模型"
-    : /^gemini/i.test(displayName)
-      ? "Gemini"
-      : /claude|gpt/i.test(displayName)
-        ? "Claude/GPT"
-        : displayName;
+interface AntigravityParsedBucket {
+  readonly bucketId: string;
+  readonly window?: string;
+  readonly resetTime?: string;
+  readonly remainingFraction: number;
+  readonly displayName?: string;
+  readonly groupName?: string;
+}
+
+const readAntigravityBuckets = (document: unknown): AntigravityParsedBucket[] => {
+  if (typeof document !== "object" || document === null) return [];
+  const body = document as {
+    groups?: AntigravityQuotaGroup[];
+    buckets?: AntigravityQuotaBucket[];
+  };
+  const groups = body.groups ?? [];
+  const sources = groups.some((group) => (group.buckets ?? []).length > 0)
+    ? groups
+    : body.buckets
+      ? [{ buckets: body.buckets }]
+      : [];
+  const parsed: AntigravityParsedBucket[] = [];
+  for (const group of sources) {
+    for (const bucket of group.buckets ?? []) {
+      if (bucket.disabled === true) continue;
+      if (
+        typeof bucket.remainingFraction !== "number" ||
+        !Number.isFinite(bucket.remainingFraction)
+      ) {
+        continue;
+      }
+      const bucketId = bucket.bucketId?.trim() ?? "";
+      const fallbackId = `${group.displayName ?? "quota"}_${bucket.window ?? "window"}`;
+      parsed.push({
+        bucketId: bucketId.length > 0 ? bucketId : fallbackId,
+        ...(bucket.window !== undefined ? { window: bucket.window } : {}),
+        ...(typeof bucket.resetTime === "string" ? { resetTime: bucket.resetTime } : {}),
+        remainingFraction: bucket.remainingFraction,
+        ...(bucket.displayName !== undefined ? { displayName: bucket.displayName } : {}),
+        ...(group.displayName !== undefined ? { groupName: group.displayName } : {}),
+      });
+    }
+  }
+  return parsed;
+};
+
+const antigravityFamily = (bucket: AntigravityParsedBucket): string => {
+  const id = bucket.bucketId;
+  if (id.startsWith("gemini-argon-")) return bucket.groupName?.trim() || "Gemini Argon";
+  if (id.startsWith("gemini-")) return "Gemini";
+  if (id.startsWith("3p-") || id.startsWith("claude-") || id.startsWith("gpt-")) {
+    return "Claude/GPT";
+  }
+  return bucket.groupName?.trim() || bucket.displayName?.trim() || "模型";
+};
+
+const antigravityWindowLabel = (bucket: AntigravityParsedBucket): string => {
+  const family = antigravityFamily(bucket);
+  if (bucket.window === "weekly") return `${family} 周额度`;
+  if (bucket.window === "5h") return `${family} 5 小时额度`;
+  return `${bucket.displayName?.trim() || family} 额度`;
+};
+
+const antigravityUsedPercent = (remainingFraction: number): number =>
+  Math.round(Math.max(0, Math.min(100, (1 - remainingFraction) * 100)) * 10) / 10;
 
 /**
- * Mirrors what the agent's `/usage` shows: `retrieveUserQuotaSummary` groups
- * (Gemini, Claude+GPT) with a 5-hour and a weekly bucket each. The access
- * token comes from the legacy refresh-token file or the 1.5 CLI's token file
- * and is never persisted; the calls ride the mihomo exit the instance uses.
+ * The stable host's "All Models" group repeats one full-remaining row per model
+ * and has no window. The daily host's 5-hour and weekly pools are the quotas
+ * the agent shows. Those pools win; the model list is only used when no pool
+ * came back.
+ */
+export const antigravityQuotaWindows = (
+  documents: readonly unknown[],
+): ServerProviderUsageWindow[] => {
+  const buckets = documents.flatMap(readAntigravityBuckets);
+  const windowed = buckets.filter((bucket) => bucket.window === "5h" || bucket.window === "weekly");
+  const windows = new Map<string, ServerProviderUsageWindow>();
+  for (const bucket of windowed.length > 0 ? windowed : buckets) {
+    const weekly = bucket.window === "weekly";
+    const session = bucket.window === "5h";
+    const window: ServerProviderUsageWindow = {
+      id: bucket.bucketId,
+      kind: weekly ? "weekly" : session ? "session" : "other",
+      label: antigravityWindowLabel(bucket),
+      ...(weekly
+        ? { windowDurationMins: 7 * 24 * 60 }
+        : session
+          ? { windowDurationMins: 300 }
+          : {}),
+      usedPercent: antigravityUsedPercent(bucket.remainingFraction),
+      ...(bucket.resetTime !== undefined ? { resetsAt: bucket.resetTime } : {}),
+    };
+    const previous = windows.get(window.id);
+    if (previous === undefined || window.usedPercent > previous.usedPercent) {
+      windows.set(window.id, window);
+    }
+  }
+  return [...windows.values()];
+};
+
+/**
+ * Mirrors what the agent's `/usage` shows. The access token comes from the
+ * legacy refresh-token file or the 1.5 CLI's token file and is never
+ * persisted; both quota hosts ride the mihomo exit the instance uses.
  */
 const antigravityProbe = Effect.fn("UsageQuotaProbe.antigravityProbe")(function* (
   fileSystem: FileSystem.FileSystem,
@@ -1195,40 +1297,20 @@ const antigravityProbe = Effect.fn("UsageQuotaProbe.antigravityProbe")(function*
   const projectBody = yield* encodeJsonBody(
     projectId.length > 0 ? { project: projectId } : {},
   ).pipe(Effect.mapError(probeError("antigravity")));
-  const document = yield* getJsonViaProxy(
-    "antigravity",
-    "cloudcode-pa.googleapis.com",
-    "/v1internal:retrieveUserQuotaSummary",
-    accessToken,
-    { "User-Agent": ANTIGRAVITY_USER_AGENT },
-    { contentType: "application/json", body: projectBody },
+  const documents = yield* Effect.forEach(
+    ANTIGRAVITY_QUOTA_HOSTS,
+    (hostname) =>
+      getJsonViaProxy(
+        "antigravity",
+        hostname,
+        "/v1internal:retrieveUserQuotaSummary",
+        accessToken,
+        { "User-Agent": ANTIGRAVITY_USER_AGENT },
+        { contentType: "application/json", body: projectBody },
+      ).pipe(Effect.orElseSucceed(() => undefined)),
+    { concurrency: "unbounded" },
   );
-  const groups =
-    typeof document === "object" && document !== null
-      ? ((document as { groups?: AntigravityQuotaGroup[] }).groups ?? [])
-      : [];
-
-  const windows: ServerProviderUsageWindow[] = [];
-  for (const group of groups) {
-    const name = antigravityGroupName(group.displayName);
-    for (const bucket of group.buckets ?? []) {
-      if (typeof bucket.remainingFraction !== "number") continue;
-      const weekly = bucket.window === "weekly";
-      windows.push({
-        id: bucket.bucketId ?? `${name}_${bucket.window ?? "window"}`,
-        kind: weekly ? "weekly" : "session",
-        label: `${name} ${weekly ? "周" : bucket.window === "5h" ? "5 小时" : (bucket.window ?? "")}额度`,
-        ...(weekly
-          ? { windowDurationMins: 7 * 24 * 60 }
-          : bucket.window === "5h"
-            ? { windowDurationMins: 300 }
-            : {}),
-        usedPercent:
-          Math.round(Math.max(0, Math.min(100, (1 - bucket.remainingFraction) * 100)) * 10) / 10,
-        ...(typeof bucket.resetTime === "string" ? { resetsAt: bucket.resetTime } : {}),
-      });
-    }
-  }
+  const windows = antigravityQuotaWindows(documents.filter((document) => document !== undefined));
   if (windows.length === 0) return windowUnavailable(checkedAt, "Antigravity 未返回额度窗口");
   return { checkedAt, windows } satisfies ServerProviderUsageLimits;
 });
