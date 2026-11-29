@@ -10,6 +10,7 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
 import {
   antigravityProfileDirectory,
+  antigravityQuotaWindows,
   clearUsageQuotaProbeCache,
   grokBillingToLimits,
   readInstanceUsageLimits,
@@ -444,6 +445,114 @@ describe("usageQuotaProbe", () => {
       assert.strictEqual(limits?.unavailable?.reason, "probeFailed");
       assert.include(limits?.unavailable?.message ?? "", "缺少可用的 API key");
     }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
+
+  it.live("antigravity quota keeps pooled windows and drops the All Models list", () =>
+    Effect.sync(() => {
+      const stable = {
+        groups: [
+          {
+            displayName: "All Models",
+            buckets: [
+              {
+                bucketId: "claude-sonnet-4-6",
+                displayName: "Claude Sonnet 4.6 (Thinking)",
+                remainingFraction: 1,
+                resetTime: "2026-11-29T08:04:00Z",
+              },
+              {
+                bucketId: "claude-opus-4-6-thinking",
+                displayName: "Claude Opus 4.6 (Thinking)",
+                remainingFraction: 1,
+                resetTime: "2026-11-29T08:04:00Z",
+              },
+              {
+                bucketId: "gpt-oss-120b-medium",
+                displayName: "GPT-OSS 120B (Medium)",
+                remainingFraction: 1,
+                resetTime: "2026-11-29T08:04:00Z",
+              },
+            ],
+          },
+        ],
+      };
+      const daily = {
+        groups: [
+          {
+            displayName: "Gemini Models",
+            buckets: [
+              {
+                bucketId: "gemini-weekly",
+                window: "weekly",
+                remainingFraction: 0.72181946,
+                resetTime: "2026-12-03T10:40:23Z",
+              },
+              {
+                bucketId: "gemini-5h",
+                window: "5h",
+                remainingFraction: 0.009602667,
+                resetTime: "2026-11-29T04:21:18Z",
+              },
+            ],
+          },
+          {
+            displayName: "Claude and GPT models",
+            buckets: [
+              {
+                bucketId: "3p-weekly",
+                window: "weekly",
+                remainingFraction: 1,
+                resetTime: "2026-12-06T03:10:34Z",
+              },
+              {
+                bucketId: "3p-5h",
+                window: "5h",
+                remainingFraction: 1,
+                resetTime: "2026-11-29T08:10:34Z",
+              },
+            ],
+          },
+        ],
+      };
+      const windows = antigravityQuotaWindows([daily, stable]);
+      assert.deepStrictEqual(
+        windows.map((window) => window.id),
+        ["gemini-weekly", "gemini-5h", "3p-weekly", "3p-5h"],
+      );
+      const byId = new Map(windows.map((window) => [window.id, window]));
+      assert.strictEqual(byId.get("gemini-5h")?.label, "Gemini 5 小时额度");
+      assert.strictEqual(byId.get("gemini-5h")?.kind, "session");
+      assert.strictEqual(byId.get("gemini-5h")?.usedPercent, 99);
+      assert.strictEqual(byId.get("gemini-5h")?.windowDurationMins, 300);
+      assert.strictEqual(byId.get("gemini-weekly")?.label, "Gemini 周额度");
+      assert.strictEqual(byId.get("gemini-weekly")?.usedPercent, 27.8);
+      assert.strictEqual(byId.get("3p-5h")?.label, "Claude/GPT 5 小时额度");
+      assert.strictEqual(byId.get("3p-weekly")?.label, "Claude/GPT 周额度");
+
+      const modelList = antigravityQuotaWindows([stable]);
+      assert.deepStrictEqual(
+        modelList.map((window) => window.label),
+        [
+          "Claude Sonnet 4.6 (Thinking) 额度",
+          "Claude Opus 4.6 (Thinking) 额度",
+          "GPT-OSS 120B (Medium) 额度",
+        ],
+      );
+
+      const merged = antigravityQuotaWindows([
+        {
+          buckets: [
+            { bucketId: "gemini-5h", window: "5h", remainingFraction: 1 },
+            { bucketId: "disabled", window: "5h", remainingFraction: 0, disabled: true },
+          ],
+        },
+        {
+          buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: 0.5 }],
+        },
+      ]);
+      assert.strictEqual(merged.length, 1);
+      assert.strictEqual(merged[0]?.usedPercent, 50);
+    }),
   );
 
   it.live("antigravity probe reads the instance profile under stateDir", () =>
