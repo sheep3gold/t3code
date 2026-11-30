@@ -14,13 +14,15 @@ import { MESSAGE_HEADING_LEVEL } from "./TimelineRowParts";
 // leave the row without a translation rather than showing an error.
 export function MessageTranslationBlock({
   messageId,
+  text,
   align,
 }: {
   messageId: string;
+  text: string;
   align: "start" | "end";
 }) {
   const ctx = use(TimelineRowCtx);
-  const translation = ctx.translationForMessage(messageId);
+  const translation = ctx.translationForMessage(messageId, text);
   if (!translation) return null;
   return (
     <div
@@ -48,10 +50,10 @@ export function MessageTranslationBlock({
 // Per-message translate trigger. Hidden once the translation landed or while
 // the server has no translation upstream; spins while its request is in
 // flight. Rendered in the same hover-revealed action row as copy/revert.
-export function MessageTranslateButton({ messageId }: { messageId: string }) {
+export function MessageTranslateButton({ messageId, text }: { messageId: string; text: string }) {
   const ctx = use(TimelineRowCtx);
   if (!ctx.translationAvailable) return null;
-  if (ctx.translationForMessage(messageId) !== undefined) return null;
+  if (ctx.translationForMessage(messageId, text) !== undefined) return null;
   const pending = ctx.translationPendingFor(messageId);
   return (
     <Tooltip>
@@ -62,7 +64,7 @@ export function MessageTranslateButton({ messageId }: { messageId: string }) {
             size="xs"
             variant="ghost"
             disabled={pending}
-            onClick={() => ctx.onTranslateMessage(messageId)}
+            onClick={() => ctx.onTranslateMessage(messageId, text)}
             aria-label="翻译为中文"
           />
         }

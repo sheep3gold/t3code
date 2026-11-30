@@ -109,9 +109,9 @@ export interface TimelineRowSharedState {
   workGroupViewState: WorkGroupViewState;
   /** Per-message translation into Chinese; rows render their own translate button. */
   translationAvailable: boolean;
-  translationForMessage: (messageId: string) => string | undefined;
+  translationForMessage: (messageId: string, text: string) => string | undefined;
   translationPendingFor: (messageId: string) => boolean;
-  onTranslateMessage: (messageId: string) => void;
+  onTranslateMessage: (messageId: string, text: string) => void;
 }
 
 export interface TimelineRowActivityState {

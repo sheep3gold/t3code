@@ -76,7 +76,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
-        <MessageTranslationBlock messageId={row.message.id} align="start" />
+        <MessageTranslationBlock messageId={row.message.id} text={row.message.text} align="start" />
         {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />
@@ -238,7 +238,7 @@ function AssistantMessageMeta({
         streaming={copyStreaming}
       />
       {!message.streaming && message.text.trim().length > 0 && (
-        <MessageTranslateButton messageId={message.id} />
+        <MessageTranslateButton messageId={message.id} text={message.text} />
       )}
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
