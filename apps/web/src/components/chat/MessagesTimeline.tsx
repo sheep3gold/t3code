@@ -35,9 +35,9 @@ const EMPTY_PENDING_APPROVALS: ReadonlyArray<PendingApproval> = [];
 const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds"] = [];
 
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
-const NOOP_TRANSLATION_FOR_MESSAGE = (_messageId: string) => undefined;
+const NOOP_TRANSLATION_FOR_MESSAGE = (_messageId: string, _text: string) => undefined;
 const NOOP_TRANSLATION_PENDING_FOR = (_messageId: string) => false;
-const NOOP_TRANSLATE_MESSAGE = (_messageId: string) => {};
+const NOOP_TRANSLATE_MESSAGE = (_messageId: string, _text: string) => {};
 
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
@@ -352,9 +352,9 @@ interface MessagesTimelineProps {
   findNavigationId?: number;
   /** Per-message translation into Chinese; each row renders its own translate button. */
   translationAvailable?: boolean;
-  translationForMessage?: (messageId: string) => string | undefined;
+  translationForMessage?: (messageId: string, text: string) => string | undefined;
   translationPendingFor?: (messageId: string) => boolean;
-  onTranslateMessage?: (messageId: string) => void;
+  onTranslateMessage?: (messageId: string, text: string) => void;
 }
 
 export function MessagesTimeline(props: MessagesTimelineProps) {

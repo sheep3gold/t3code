@@ -1739,7 +1739,6 @@ export default function ChatView(props: ChatViewProps) {
   const displayedTimelineKey = activeThreadKey ?? routeThreadKey;
   const threadTranslation = useThreadTranslation({
     threadKey: displayedTimelineKey,
-    messages: timelineMessages,
     environmentId: activeThread?.environmentId ?? null,
   });
   /**

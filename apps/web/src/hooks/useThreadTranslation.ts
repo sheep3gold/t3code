@@ -5,27 +5,11 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary/target";
 import { readPreparedConnection } from "../state/session";
-import type { ChatMessage } from "../types";
 
-/**
- * On-demand per-message translation into Simplified Chinese.
- *
- * Each user/assistant row renders its own translate button; clicking it
- * translates exactly that message. Results are cached per message id and
- * re-requested when the message text changes (streaming settles). The cache
- * survives thread switches since message ids are globally unique.
- *
- * The request must reach the environment that owns the thread, which is not
- * necessarily the primary one: a desktop app with its local environment
- * disabled has no primary target at all. Inside the desktop shell the page
- * origin is also the t3code:// asset protocol, so a relative fetch would hit
- * the static-asset handler (405) instead of any server — and an
- * Authorization-header fetch would trigger a CORS preflight the custom
- * scheme cannot express. Header-less clients therefore authenticate with a
- * short-lived `wsTicket` query parameter minted by the environment itself,
- * the same pattern as the /ws upgrade and the device-hub proxy; same-origin
- * browser sessions keep cookie auth via credentials: "include".
- */
+// Rows pass the text they show: ChatView's thread structure strips assistant text, so it
+// cannot be looked up by message id. The request goes to the thread's own environment; the
+// desktop t3code:// origin cannot carry auth headers, so header-less clients send a short-lived
+// wsTicket minted by that environment, and same-origin browser sessions keep cookie auth.
 
 const RETRY_DELAY_MS = 15_000;
 
@@ -33,9 +17,9 @@ export interface ThreadTranslationState {
   /** False when the server has no translation upstream configured (503). */
   readonly available: boolean;
   /** Kick off a translation for one message; no-op while pending or cached. */
-  readonly translateMessage: (messageId: string) => void;
-  /** Translation for a message, undefined until its own request lands. */
-  readonly translationFor: (messageId: string) => string | undefined;
+  readonly translateMessage: (messageId: string, text: string) => void;
+  /** Translation of a message's current text, undefined until its own request lands. */
+  readonly translationFor: (messageId: string, text: string) => string | undefined;
   /** Whether this message has a translation request in flight. */
   readonly pendingFor: (messageId: string) => boolean;
 }
@@ -44,14 +28,6 @@ interface CacheEntry {
   /** source text the translation was produced from */
   readonly source: string;
   readonly translation: string;
-}
-
-function isTranslatable(message: ChatMessage): boolean {
-  return (
-    (message.role === "user" || message.role === "assistant") &&
-    !message.streaming &&
-    message.text.trim().length > 0
-  );
 }
 
 function mintTicket(httpBaseUrl: string, bearerToken: string): Promise<string> {
@@ -122,11 +98,10 @@ async function postTranslateRequest(
 
 export function useThreadTranslation(input: {
   readonly threadKey: string;
-  readonly messages: ReadonlyArray<ChatMessage>;
   /** Environment that owns the thread; null falls back to the primary target. */
   readonly environmentId?: EnvironmentId | null;
 }): ThreadTranslationState {
-  const { threadKey, messages, environmentId = null } = input;
+  const { threadKey, environmentId = null } = input;
   const [available, setAvailable] = useState(true);
   const [cache, setCache] = useState<ReadonlyMap<string, CacheEntry>>(new Map());
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
@@ -160,23 +135,15 @@ export function useThreadTranslation(input: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- refs are stable; the reset must run only on thread change
   }, [threadKey]);
 
-  const messagesByIdRef = useRef(new Map<string, ChatMessage>());
-  useEffect(() => {
-    const next = new Map<string, ChatMessage>();
-    for (const message of messages) next.set(message.id, message);
-    messagesByIdRef.current = next;
-  }, [messages]);
-
-  const translateMessageRef = useRef<(messageId: string) => void>(() => {});
-  const translateMessage = useCallback((messageId: string) => {
-    const message = messagesByIdRef.current.get(messageId);
-    if (!message || !isTranslatable(message)) return;
+  const translateMessageRef = useRef<(messageId: string, text: string) => void>(() => {});
+  const translateMessage = useCallback((messageId: string, text: string) => {
+    if (text.trim().length === 0) return;
     const cached = cacheRef.current.get(messageId);
-    if (cached && cached.source === message.text) return;
+    if (cached && cached.source === text) return;
     if (inFlightRef.current.has(messageId)) return;
 
     const generation = generationRef.current;
-    const source = message.text;
+    const source = text;
     inFlightRef.current.add(messageId);
     setPendingIds((previous) => {
       const next = new Set(previous);
@@ -227,7 +194,7 @@ export function useThreadTranslation(input: {
           retryTimersRef.current.delete(messageId);
           if (generation === generationRef.current) {
             inFlightRef.current.delete(messageId);
-            translateMessageRef.current(messageId);
+            translateMessageRef.current(messageId, source);
           }
         }, RETRY_DELAY_MS);
         retryTimersRef.current.set(messageId, timer);
@@ -239,11 +206,9 @@ export function useThreadTranslation(input: {
   }, [translateMessage]);
 
   const translationFor = useCallback(
-    (messageId: string): string | undefined => {
-      const message = messagesByIdRef.current.get(messageId);
-      if (!message) return undefined;
+    (messageId: string, text: string): string | undefined => {
       const entry = cache.get(messageId);
-      return entry && entry.source === message.text ? entry.translation : undefined;
+      return entry && entry.source === text ? entry.translation : undefined;
     },
     [cache],
   );
