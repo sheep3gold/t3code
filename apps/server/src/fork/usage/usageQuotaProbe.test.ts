@@ -6,7 +6,8 @@ import * as DateTime from "effect/DateTime";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
+import { FetchHttpClient, HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 
 import {
   antigravityProfileDirectory,
@@ -945,4 +946,75 @@ describe("usageQuotaProbe", () => {
       assert.include(limits?.unavailable?.message ?? "", "auth.json");
     }).pipe(Effect.scoped, Effect.provide(layers)),
   );
+
+  /** A DeepSeek home with a key, so the probe reaches HttpClient. */
+  const deepseekHome = Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fileSystem.makeTempDirectoryScoped();
+    yield* fileSystem.writeFileString(
+      path.join(home, "settings.json"),
+      JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: "sk-ds" } }),
+    );
+    return {
+      providerInstances: { claude_deepseek: { driver: "claudeAgent", config: { homePath: home } } },
+    } as never;
+  });
+
+  it.effect("a transport failure is retried on the next read instead of staying cached", () => {
+    let attempts = 0;
+    const transportFailure = Layer.merge(
+      NodeServices.layer,
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          attempts += 1;
+          return Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({ request, description: "ECONNRESET" }),
+            }),
+          );
+        }),
+      ),
+    );
+    return Effect.gen(function* () {
+      clearUsageQuotaProbeCache();
+      const settings = yield* deepseekHome;
+      const first = yield* readInstanceUsageLimits(settings, "claude_deepseek");
+      assert.strictEqual(first?.unavailable?.reason, "probeFailed");
+      assert.strictEqual(attempts, 1);
+      yield* TestClock.adjust("46 seconds");
+      yield* readInstanceUsageLimits(settings, "claude_deepseek");
+      assert.strictEqual(attempts, 2);
+    }).pipe(Effect.scoped, Effect.provide(transportFailure));
+  });
+
+  it.effect("an HTTP answer such as 429 keeps the five-minute cache", () => {
+    let attempts = 0;
+    const rateLimited = Layer.merge(
+      NodeServices.layer,
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          attempts += 1;
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response("busy", { status: 429 })),
+          );
+        }),
+      ),
+    );
+    return Effect.gen(function* () {
+      clearUsageQuotaProbeCache();
+      const settings = yield* deepseekHome;
+      const first = yield* readInstanceUsageLimits(settings, "claude_deepseek");
+      assert.strictEqual(first?.unavailable?.reason, "probeFailed");
+      assert.include(first?.unavailable?.message ?? "", "429");
+      yield* TestClock.adjust("46 seconds");
+      yield* readInstanceUsageLimits(settings, "claude_deepseek");
+      assert.strictEqual(attempts, 1);
+      yield* TestClock.adjust("5 minutes");
+      yield* readInstanceUsageLimits(settings, "claude_deepseek");
+      assert.strictEqual(attempts, 2);
+    }).pipe(Effect.scoped, Effect.provide(rateLimited));
+  });
 });

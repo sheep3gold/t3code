@@ -31,10 +31,21 @@ import { ensureKiroOauthToken } from "./kiroCredentials.ts";
 /** Instances refresh at most this often; the page polls every 30s, and
  * Anthropic's OAuth usage endpoint answers bursts with 429s. */
 const CACHE_TTL_MS = 5 * 60 * 1000;
+/** A transport failure never reached the provider, so it says nothing about
+ * the quota and the next read may retry soon; an HTTP answer keeps the full TTL. */
+const TRANSIENT_FAILURE_TTL_MS = 45 * 1000;
 /** A manual refresh bypasses the TTL but not a read this recent, so a
  * double-click (or several tabs) cannot hammer rate-limited upstreams. */
 const REFRESH_FLOOR_MS = 5 * 1000;
 const PROBE_TIMEOUT = "10 seconds";
+/** The CONNECT exit is local, so its reply only waits on the node dial. */
+const EGRESS_CONNECT_TIMEOUT_MS = 10_000;
+/** TLS through the exit took up to 8.6s in production, so the handshake and
+ * the response each get their own idle window instead of sharing one 10s timer. */
+const EGRESS_HANDSHAKE_TIMEOUT_MS = 15_000;
+const EGRESS_READ_TIMEOUT_MS = 15_000;
+/** nginx in front of the summary route gives up at 30s; answer before that. */
+const EGRESS_BUDGET = "25 seconds";
 
 const CLAUDE_SETTINGS_FILE = "settings.json";
 const CLAUDE_CREDENTIALS_FILE = ".credentials.json";
@@ -59,13 +70,26 @@ export class UsageQuotaProbeError extends Data.TaggedError("UsageQuotaProbeError
   readonly probe: string;
   readonly detail: string;
   readonly cause?: unknown;
+  /** True when no answer arrived at all (timeout, broken connection). */
+  readonly transient?: boolean;
 }> {}
+
+/** A timeout or transport failure means the upstream never answered; a
+ * status code is an answer, even a 429. */
+const isTransientCause = (cause: unknown): boolean => {
+  if (typeof cause !== "object" || cause === null) return false;
+  const { _tag, reason } = cause as { _tag?: unknown; reason?: unknown };
+  if (_tag === "TransportError" || _tag === "TimeoutError") return true;
+  // HttpClientError carries the real kind in `reason`.
+  return _tag === "HttpClientError" && isTransientCause(reason);
+};
 
 const probeError = (probe: string) => (cause: unknown) =>
   new UsageQuotaProbeError({
     probe,
     detail: cause instanceof Error ? cause.message : String(cause),
     cause,
+    transient: isTransientCause(cause),
   });
 
 const encodeJsonBody = Schema.encodeEffect(
@@ -100,18 +124,33 @@ const getJsonViaProxy = (
   post?: { readonly contentType: string; readonly body: string },
 ): Effect.Effect<unknown, UsageQuotaProbeError> =>
   Effect.tryPromise({
-    try: () =>
+    try: (signal) =>
       new Promise<unknown>((resolve, reject) => {
-        const fail = (error: Error) => reject(error);
+        const sockets: NodeNet.Socket[] = [];
+        let settled = false;
+        const fail = (detail: string, transient = true) => {
+          if (settled) return;
+          settled = true;
+          for (const socket of sockets) socket.destroy();
+          reject(
+            transient
+              ? new UsageQuotaProbeError({ probe, detail, transient })
+              : new UsageQuotaProbeError({ probe, detail }),
+          );
+        };
+        const succeed = (document: unknown) => {
+          if (settled) return;
+          settled = true;
+          resolve(document);
+        };
+        signal.addEventListener("abort", () => fail(`${probe} egress request was cancelled`));
         const proxySocket = NodeNet.connect(EGRESS_PROXY_PORT, EGRESS_PROXY_HOST);
-        proxySocket.setTimeout(10_000, () => {
-          proxySocket.destroy();
-          fail(new Error("egress proxy connect timed out"));
+        sockets.push(proxySocket);
+        proxySocket.setTimeout(EGRESS_CONNECT_TIMEOUT_MS, () => {
+          fail("egress proxy connect timed out");
         });
         proxySocket.once("error", () =>
-          fail(
-            new Error(`egress proxy (${EGRESS_PROXY_HOST}:${EGRESS_PROXY_PORT}) is not reachable`),
-          ),
+          fail(`egress proxy (${EGRESS_PROXY_HOST}:${EGRESS_PROXY_PORT}) is not reachable`),
         );
         proxySocket.once("connect", () => {
           proxySocket.write(
@@ -127,8 +166,7 @@ const getJsonViaProxy = (
             proxySocket.setTimeout(0);
             const statusLine = handshake.slice(0, handshake.indexOf("\r\n"));
             if (!/^HTTP\/1\.[01] 200/.test(statusLine)) {
-              proxySocket.destroy();
-              fail(new Error(`egress proxy CONNECT failed: ${statusLine}`));
+              fail(`egress proxy CONNECT failed: ${statusLine}`);
               return;
             }
             const tlsSocket = NodeTls.connect({
@@ -136,11 +174,14 @@ const getJsonViaProxy = (
               servername: hostname,
               ALPNProtocols: ["http/1.1"],
             });
-            tlsSocket.setTimeout(10_000, () => {
-              tlsSocket.destroy();
-              fail(new Error(`${probe} read timed out`));
+            sockets.push(tlsSocket);
+            tlsSocket.setTimeout(EGRESS_HANDSHAKE_TIMEOUT_MS, () => {
+              fail(`${probe} TLS handshake through the egress proxy timed out`);
             });
             tlsSocket.once("secureConnect", () => {
+              tlsSocket.setTimeout(EGRESS_READ_TIMEOUT_MS, () => {
+                fail(`${probe} response read through the egress proxy timed out`);
+              });
               tlsSocket.write(
                 `${post === undefined ? "GET" : "POST"} ${path} HTTP/1.1\r\n` +
                   `Host: ${hostname}\r\n` +
@@ -160,48 +201,35 @@ const getJsonViaProxy = (
               tlsSocket.on("data", (chunk: Buffer) => {
                 raw += chunk.toString("latin1");
               });
-              tlsSocket.once("error", (error) => {
-                if (raw.length > 0) {
-                  const bodyStart = raw.indexOf("\r\n\r\n");
-                  const headers = raw.slice(0, bodyStart);
-                  let body = raw.slice(bodyStart + 4);
-                  if (bodyStart !== -1 && /transfer-encoding:\s*chunked/i.test(headers)) {
-                    body = body
-                      .split("\r\n")
-                      .filter((line) => !/^[0-9a-fA-F]+$/.test(line) && line.length > 0)
-                      .join("");
-                  }
-                  if (bodyStart !== -1) {
-                    resolve(JSON.parse(body) as unknown);
-                    return;
-                  }
-                  tlsSocket.destroy();
+              // A socket error after the headers is a connection cut mid-body:
+              // transient, like the empty case, unless the body turns out complete.
+              tlsSocket.once("error", () => {
+                const bodyStart = raw.indexOf("\r\n\r\n");
+                if (bodyStart === -1) {
+                  fail(`${probe} response was empty`);
                   return;
                 }
-                fail(error);
+                try {
+                  succeed(parseResponseBody(raw, bodyStart));
+                } catch {
+                  fail(`${probe} response was cut off`);
+                }
               });
               tlsSocket.once("close", () => {
                 const bodyStart = raw.indexOf("\r\n\r\n");
                 const statusLine = raw.slice(0, raw.indexOf("\r\n"));
                 if (bodyStart === -1) {
-                  fail(new Error(`${probe} response was empty`));
+                  fail(`${probe} response was empty`);
                   return;
                 }
                 if (!/^HTTP\/1\.[01] 200/.test(statusLine)) {
-                  fail(new Error(`${probe} returned ${statusLine}`));
+                  fail(`${probe} returned ${statusLine}`, false);
                   return;
                 }
-                let body = raw.slice(bodyStart + 4);
-                if (/transfer-encoding:\s*chunked/i.test(raw.slice(0, bodyStart))) {
-                  body = body
-                    .split("\r\n")
-                    .filter((line) => !/^[0-9a-fA-F]+$/.test(line) && line.length > 0)
-                    .join("");
-                }
                 try {
-                  resolve(JSON.parse(body) as unknown);
+                  succeed(parseResponseBody(raw, bodyStart));
                 } catch {
-                  fail(new Error(`${probe} response was not JSON`));
+                  fail(`${probe} response was not JSON`, false);
                 }
               });
             });
@@ -209,8 +237,32 @@ const getJsonViaProxy = (
           proxySocket.on("data", onHandshakeData);
         });
       }),
-    catch: probeError(probe),
-  });
+    catch: (cause) => (cause instanceof UsageQuotaProbeError ? cause : probeError(probe)(cause)),
+  }).pipe(
+    Effect.timeout(EGRESS_BUDGET),
+    Effect.catchTags({
+      TimeoutError: () =>
+        Effect.fail(
+          new UsageQuotaProbeError({
+            probe,
+            detail: `${probe} request through the egress proxy exceeded ${EGRESS_BUDGET}`,
+            transient: true,
+          }),
+        ),
+    }),
+  );
+
+/** Decodes the JSON body of a raw HTTP/1.1 response, joining chunked bodies. */
+const parseResponseBody = (raw: string, bodyStart: number): unknown => {
+  let body = raw.slice(bodyStart + 4);
+  if (/transfer-encoding:\s*chunked/i.test(raw.slice(0, bodyStart))) {
+    body = body
+      .split("\r\n")
+      .filter((line) => !/^[0-9a-fA-F]+$/.test(line) && line.length > 0)
+      .join("");
+  }
+  return JSON.parse(body) as unknown;
+};
 
 const windowUnavailable = (checkedAt: string, message: string): ServerProviderUsageLimits => ({
   checkedAt,
@@ -1599,13 +1651,15 @@ const probeForInstance = (
   return null;
 };
 
-const cache = new Map<string, { atMs: number; limits: ServerProviderUsageLimits }>();
+const cache = new Map<
+  string,
+  { atMs: number; limits: ServerProviderUsageLimits; transient: boolean }
+>();
 
 /**
- * Reads one instance's quota windows, cached for {@link CACHE_TTL_MS};
- * `refresh` shortens that to {@link REFRESH_FLOOR_MS}.
- * Instances without a probe resolve to `undefined`, letting the endpoint
- * fall back to its existing unavailable row.
+ * Reads one instance's quota windows, cached for {@link CACHE_TTL_MS}
+ * ({@link TRANSIENT_FAILURE_TTL_MS} after no answer, {@link REFRESH_FLOOR_MS} on refresh).
+ * Instances without a probe resolve to `undefined`.
  */
 export const readInstanceUsageLimits = Effect.fn("usageQuotaProbe.readInstanceUsageLimits")(
   function* (
@@ -1622,7 +1676,12 @@ export const readInstanceUsageLimits = Effect.fn("usageQuotaProbe.readInstanceUs
 
     const cached = cache.get(instanceKey);
     const nowMs = yield* DateTime.now.pipe(Effect.map(DateTime.toEpochMillis));
-    const maxAgeMs = options?.refresh === true ? REFRESH_FLOOR_MS : CACHE_TTL_MS;
+    const maxAgeMs =
+      options?.refresh === true
+        ? REFRESH_FLOOR_MS
+        : cached?.transient === true
+          ? TRANSIENT_FAILURE_TTL_MS
+          : CACHE_TTL_MS;
     if (cached !== undefined && nowMs - cached.atMs < maxAgeMs) {
       return cached.limits;
     }
@@ -1668,12 +1727,14 @@ export const readInstanceUsageLimits = Effect.fn("usageQuotaProbe.readInstanceUs
                                 );
 
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    let transient = false;
     const limits = yield* run.pipe(
-      Effect.catch((error: UsageQuotaProbeError) =>
-        Effect.succeed(windowUnavailable(checkedAt, error.detail)),
-      ),
+      Effect.catch((error: UsageQuotaProbeError) => {
+        transient = error.transient === true;
+        return Effect.succeed(windowUnavailable(checkedAt, error.detail));
+      }),
     );
-    cache.set(instanceKey, { atMs: nowMs, limits });
+    cache.set(instanceKey, { atMs: nowMs, limits, transient });
     return limits;
   },
 );
