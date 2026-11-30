@@ -25,6 +25,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 import { makeFactoryApiKeyResolver } from "./factoryApiKey.ts";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { ensureGrokQuotaCredential } from "./grokCredentials.ts";
 import { ensureKiroOauthToken } from "./kiroCredentials.ts";
 
 /** Instances refresh at most this often; the page polls every 30s, and
@@ -1321,12 +1322,6 @@ const antigravityProbe = Effect.fn("UsageQuotaProbe.antigravityProbe")(function*
 
 const GROK_BILLING_HOST = "cli-chat-proxy.grok.com";
 const GROK_BILLING_PATH = "/v1/billing?format=credits";
-const GROK_AUTH_FILE = "auth.json";
-/** Account ids the Grok CLI writes. Never pick an arbitrary extra entry. */
-const GROK_ACCOUNT_KEYS = [
-  "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828",
-  "https://accounts.x.ai/sign-in",
-] as const;
 const GROK_CUSTOM_CONFIG =
   /^\s*(?:\[\[?\s*)?["']?(?:auth|grok_com_config|endpoints)["']?\s*[.\]=]/m;
 
@@ -1386,6 +1381,7 @@ const grokProbe = Effect.fn("UsageQuotaProbe.grokProbe")(function* (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   home: string,
+  commandPath: string,
 ) {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   for (const name of ["config.toml", "managed_config.toml", "requirements.toml"]) {
@@ -1407,24 +1403,11 @@ const grokProbe = Effect.fn("UsageQuotaProbe.grokProbe")(function* (
       } satisfies ServerProviderUsageLimits;
     }
   }
-  const contents = yield* fileSystem.readFileString(path.join(home, GROK_AUTH_FILE)).pipe(
-    Effect.catchTags({
-      PlatformError: (error) =>
-        error.reason._tag === "NotFound" ? Effect.succeed("") : Effect.fail(error),
-    }),
-    Effect.mapError(probeError("grok")),
-  );
-  if (contents.trim().length === 0) {
+  const credential = yield* ensureGrokQuotaCredential(home, commandPath);
+  if (credential.tag === "missing") {
     return windowUnavailable(checkedAt, "Grok 未登录，没有 auth.json");
   }
-  const parsed = yield* decodeJson(contents).pipe(Effect.mapError(probeError("grok")));
-  const accounts =
-    typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
-  const credential = GROK_ACCOUNT_KEYS.map((key) => accounts[key]).find(
-    (value): value is { key?: unknown; auth_mode?: unknown } =>
-      typeof value === "object" && value !== null,
-  );
-  if (credential?.auth_mode === "api_key") {
+  if (credential.tag === "apiKey") {
     return {
       checkedAt,
       windows: [],
@@ -1434,11 +1417,12 @@ const grokProbe = Effect.fn("UsageQuotaProbe.grokProbe")(function* (
       },
     } satisfies ServerProviderUsageLimits;
   }
-  const token = typeof credential?.key === "string" ? credential.key.trim() : "";
-  if (token.length === 0) {
-    return windowUnavailable(checkedAt, "Grok 登录态里没有会话令牌");
-  }
-  const document = yield* getJsonViaProxy("grok", GROK_BILLING_HOST, GROK_BILLING_PATH, token);
+  const document = yield* getJsonViaProxy(
+    "grok",
+    GROK_BILLING_HOST,
+    GROK_BILLING_PATH,
+    credential.accessToken,
+  );
   return (
     grokBillingToLimits(document, checkedAt) ??
     windowUnavailable(checkedAt, "Grok 账单接口没有可显示的额度")
@@ -1593,7 +1577,12 @@ const probeForInstance = (
   }
   if (instance?.driver === "grok" || instance?.driver === "cursor") {
     const home = resolveGrokQuotaHome(settings, instanceKey, instance);
-    return { kind: "grok", home };
+    const configCommandPath = ((instance?.config ?? {}) as { commandPath?: unknown }).commandPath;
+    const commandPath =
+      typeof configCommandPath === "string" && configCommandPath.trim().length > 0
+        ? configCommandPath.trim()
+        : (instanceEnvVariable(settings, instanceKey, "GROK_CLI_PATH") ?? "grok");
+    return { kind: "grok", home, commandPath };
   }
   if (instance !== undefined && (instanceKey === "kiro" || instance.driver === "acpRegistry")) {
     const configCommandPath = ((instance?.config ?? {}) as { commandPath?: unknown }).commandPath;
@@ -1667,8 +1656,10 @@ export const readInstanceUsageLimits = Effect.fn("usageQuotaProbe.readInstanceUs
                           ? kiroProbe(client, probe.home, probe.commandPath)
                           : probe.kind === "glmCoding" && probe.home !== null
                             ? glmCodingProbe(client, fileSystem, path, probe.home)
-                            : probe.kind === "grok" && probe.home !== null
-                              ? grokProbe(fileSystem, path, probe.home)
+                            : probe.kind === "grok" &&
+                                probe.home !== null &&
+                                probe.commandPath !== undefined
+                              ? grokProbe(fileSystem, path, probe.home, probe.commandPath)
                               : Effect.fail(
                                   new UsageQuotaProbeError({
                                     probe: probe.kind,
