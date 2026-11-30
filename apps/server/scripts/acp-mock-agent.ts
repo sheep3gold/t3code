@@ -101,6 +101,9 @@ const newSessionErrorData =
     : Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(
         process.env.T3_ACP_NEW_SESSION_ERROR_DATA,
       );
+// The first N `authenticate` requests fail the way the 1.5 CLI does when its
+// one-shot token refresh fails on the network; later ones succeed.
+let authenticateFailures = Number(process.env.T3_ACP_AUTHENTICATE_FAILURES ?? "0");
 const failPromptOrdinal = Number(process.env.T3_ACP_FAIL_PROMPT_ORDINAL);
 const compactionPromptOrdinals = new Set(
   (process.env.T3_ACP_COMPACTION_PROMPT_ORDINALS ?? "").split(",").map(Number),
@@ -628,6 +631,12 @@ const program = Effect.gen(function* () {
   // Antigravity requires GEMINI_API_KEY for API key authentication.
   yield* agent.handleAuthenticate((request) =>
     Effect.gen(function* () {
+      if (authenticateFailures > 0) {
+        authenticateFailures -= 1;
+        return yield* AcpError.AcpRequestError.internalError(
+          "No browser is available here (mock: the token refresh failed).",
+        );
+      }
       if (antigravityProfile) {
         if (
           request.methodId !== "oauth-personal" &&

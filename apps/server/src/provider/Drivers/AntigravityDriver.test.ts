@@ -17,6 +17,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -62,6 +63,8 @@ const blockedCredentialKeys = new Set([
   "GOOGLE_APPLICATION_CREDENTIALS",
   "GOOGLE_GENAI_USE_VERTEXAI",
 ]);
+// The sign-in retries wait on the real clock; the rest of this suite runs on TestClock.
+const liveClock = Effect.provideService(Clock.Clock, Clock.Clock.defaultValue());
 
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
@@ -98,6 +101,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       readonly loginRequired?: boolean;
       /** `data` of the agent's "Internal error" response to `session/new`. */
       readonly newSessionErrorData?: unknown;
+      /** The first N `authenticate` requests fail like the 1.5 CLI after a network-failed token refresh. */
+      readonly authenticateFailures?: number;
       readonly initialMode?: string;
       readonly agentVersion?: string;
     } = {},
@@ -119,6 +124,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           : [
               `export T3_ACP_NEW_SESSION_ERROR_DATA=${shellQuote(JSON.stringify(options.newSessionErrorData))}`,
             ]),
+        ...(options.authenticateFailures === undefined
+          ? []
+          : [`export T3_ACP_AUTHENTICATE_FAILURES=${options.authenticateFailures}`]),
         ...(options.initialMode === undefined
           ? []
           : [`export T3_ACP_INITIAL_MODE=${shellQuote(options.initialMode)}`]),
@@ -609,7 +617,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const h = yield* makeHarness();
         yield* h.refresh();
         h.controls.selected = h.signedOut;
-        const error = yield* h.refresh().pipe(Effect.flip);
+        const error = yield* h.refresh().pipe(liveClock, Effect.flip);
         expect(error.detail).toContain("Sign in to Antigravity");
         const snapshot = yield* h.instance.snapshot.getSnapshot;
         expect(snapshot.auth.status).toBe("unauthenticated");
@@ -618,6 +626,27 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(snapshot.supportsTextGeneration).toBe(false);
         expect(h.acquisitions).toHaveLength(2);
         expect(h.releases).toEqual([h.first.version, h.signedOut.version]);
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "retries authenticate before clearing account metadata when the CLI's token refresh fails once",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.refresh();
+        const before = yield* h.instance.snapshot.getSnapshot;
+        const flaky = yield* h.makeExecutable("runtime flaky refresh", { authenticateFailures: 1 });
+        h.controls.selected = flaky;
+        yield* h.refresh().pipe(liveClock);
+        const after = yield* h.instance.snapshot.getSnapshot;
+        expect(after.auth.status).toBe("authenticated");
+        expect(after.models).toEqual(before.models);
+        const methods = (yield* h.readRequests).map((request) => request.method);
+        expect(methods.filter((method) => method === "auth/login")).toHaveLength(3);
+        expect(h.acquisitions).toHaveLength(2);
+        expect(h.releases).toEqual([h.first.version, flaky.version]);
         yield* h.assertClosed;
       }),
   );

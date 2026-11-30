@@ -23,6 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -416,6 +417,15 @@ export const AntigravityDriver: ProviderDriver<
           ),
         start: () =>
           startCompatible().pipe(
+            // The 1.5 CLI answers `authenticate` with the sign-in error when its one-shot
+            // token refresh fails on the network; a second `authenticate` retries it, and the
+            // token file survives the failure. Only a sign-in error retries, before the
+            // provider is cleared as signed out below.
+            Effect.retry({
+              times: 2,
+              schedule: Schedule.spaced("2 seconds"),
+              while: isAntigravitySignInRequiredError,
+            }),
             Effect.tapError((cause): Effect.Effect<void> =>
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)
