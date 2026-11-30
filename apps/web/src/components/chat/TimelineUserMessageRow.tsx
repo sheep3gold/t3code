@@ -876,7 +876,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
         {resolvedContext.text && !row.message.streaming && (
-          <MessageTranslateButton messageId={row.message.id} />
+          <MessageTranslateButton messageId={row.message.id} text={row.message.text} />
         )}
         {copyText && (
           <MessageCopyButton
@@ -1108,7 +1108,11 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                 />
               </div>
             )}
-            <MessageTranslationBlock messageId={row.message.id} align="end" />
+            <MessageTranslationBlock
+              messageId={row.message.id}
+              text={row.message.text}
+              align="end"
+            />
           </div>
         ) : null}
         {floatActions ? (
