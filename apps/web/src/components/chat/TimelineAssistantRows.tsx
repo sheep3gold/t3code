@@ -36,7 +36,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   );
   const text = liveText ?? row.message.text;
   const rawText =
-    text || (row.message.streaming || row.suppressEmptyResponse ? "" : gt("(empty response)"));
+    !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
+      ? gt("(empty response)")
+      : text;
   // The marker line is stripped from the body; the chips render above the
   // composer. Not parsed while streaming: a half-emitted marker would jump.
   const parsedOptions = row.message.streaming ? null : parseAssistantOptions(rawText);
