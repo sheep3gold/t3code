@@ -62,9 +62,9 @@ const DEEPSEEK_BALANCE_URL = "https://api.deepseek.com/user/balance";
 const MINIMAX_REMAINS_URL = "https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains";
 const MINIMAX_CONFIG_FILE = "config.yaml";
 const ANTHROPIC_OAUTH_USAGE_PATH = "/api/oauth/usage";
-/** Local mihomo CONNECT exit every provider instance rides; `HttpClient` has no proxy support. */
-const EGRESS_PROXY_HOST = "127.0.0.1";
-const EGRESS_PROXY_PORT = 7890;
+/** Local mihomo CONNECT exit every provider instance rides; `HttpClient` has no proxy support.
+ * Tests retarget it at a fake exit. */
+export const egressProxy: { host: string; port: number } = { host: "127.0.0.1", port: 7890 };
 
 export class UsageQuotaProbeError extends Data.TaggedError("UsageQuotaProbeError")<{
   readonly probe: string;
@@ -144,13 +144,13 @@ const getJsonViaProxy = (
           resolve(document);
         };
         signal.addEventListener("abort", () => fail(`${probe} egress request was cancelled`));
-        const proxySocket = NodeNet.connect(EGRESS_PROXY_PORT, EGRESS_PROXY_HOST);
+        const proxySocket = NodeNet.connect(egressProxy.port, egressProxy.host);
         sockets.push(proxySocket);
         proxySocket.setTimeout(EGRESS_CONNECT_TIMEOUT_MS, () => {
           fail("egress proxy connect timed out");
         });
         proxySocket.once("error", () =>
-          fail(`egress proxy (${EGRESS_PROXY_HOST}:${EGRESS_PROXY_PORT}) is not reachable`),
+          fail(`egress proxy (${egressProxy.host}:${egressProxy.port}) is not reachable`),
         );
         proxySocket.once("connect", () => {
           proxySocket.write(
@@ -178,7 +178,30 @@ const getJsonViaProxy = (
             tlsSocket.setTimeout(EGRESS_HANDSHAKE_TIMEOUT_MS, () => {
               fail(`${probe} TLS handshake through the egress proxy timed out`);
             });
+            let raw = "";
+            let secure = false;
+            // Listened from creation, not after the handshake: the exit closes the tunnel
+            // at once when its node drops, and an unlistened socket `error` kills the process.
+            tlsSocket.on("error", () => {
+              if (!secure) {
+                fail(`${probe} TLS connection through the egress proxy was reset`);
+                return;
+              }
+              // A socket error after the headers is a connection cut mid-body:
+              // transient, like the empty case, unless the body turns out complete.
+              const bodyStart = raw.indexOf("\r\n\r\n");
+              if (bodyStart === -1) {
+                fail(`${probe} response was empty`);
+                return;
+              }
+              try {
+                succeed(parseResponseBody(raw, bodyStart));
+              } catch {
+                fail(`${probe} response was cut off`);
+              }
+            });
             tlsSocket.once("secureConnect", () => {
+              secure = true;
               tlsSocket.setTimeout(EGRESS_READ_TIMEOUT_MS, () => {
                 fail(`${probe} response read through the egress proxy timed out`);
               });
@@ -197,23 +220,8 @@ const getJsonViaProxy = (
                   `Connection: close\r\n\r\n` +
                   (post?.body ?? ""),
               );
-              let raw = "";
               tlsSocket.on("data", (chunk: Buffer) => {
                 raw += chunk.toString("latin1");
-              });
-              // A socket error after the headers is a connection cut mid-body:
-              // transient, like the empty case, unless the body turns out complete.
-              tlsSocket.once("error", () => {
-                const bodyStart = raw.indexOf("\r\n\r\n");
-                if (bodyStart === -1) {
-                  fail(`${probe} response was empty`);
-                  return;
-                }
-                try {
-                  succeed(parseResponseBody(raw, bodyStart));
-                } catch {
-                  fail(`${probe} response was cut off`);
-                }
               });
               tlsSocket.once("close", () => {
                 const bodyStart = raw.indexOf("\r\n\r\n");

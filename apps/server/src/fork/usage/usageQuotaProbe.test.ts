@@ -8,11 +8,13 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import * as NodeNet from "node:net";
 
 import {
   antigravityProfileDirectory,
   antigravityQuotaWindows,
   clearUsageQuotaProbeCache,
+  egressProxy,
   grokBillingToLimits,
   readInstanceUsageLimits,
 } from "./usageQuotaProbe.ts";
@@ -598,6 +600,67 @@ describe("usageQuotaProbe", () => {
       assert.strictEqual(expired?.unavailable?.reason, "probeFailed");
       assert.include(expired?.unavailable?.message ?? "", "已过期");
     }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
+
+  it.live(
+    "antigravity probe reports an exit tunnel dropped before the TLS handshake instead of crashing",
+    () => {
+      // The exit's node drops the tunnel right after CONNECT. The TLS socket's
+      // `error` for that has no listener on main, which kills the server process.
+      const exit = NodeNet.createServer((socket) => {
+        socket.once("data", () => {
+          socket.end("HTTP/1.1 200 Connection established\r\n\r\n");
+        });
+      });
+      const listen = Effect.promise(
+        () =>
+          new Promise<number>((resolve, reject) => {
+            exit.once("error", reject);
+            exit.listen(0, "127.0.0.1", () => {
+              const address = exit.address();
+              if (address === null || typeof address === "string") {
+                reject(new Error("the fake exit has no port"));
+                return;
+              }
+              resolve(address.port);
+            });
+          }),
+      );
+      const close = Effect.promise(
+        () => new Promise<void>((resolve) => exit.close(() => resolve())),
+      );
+      return Effect.gen(function* () {
+        yield* Effect.acquireRelease(
+          listen.pipe(
+            Effect.tap((port) =>
+              Effect.sync(() => {
+                egressProxy.port = port;
+              }),
+            ),
+          ),
+          () =>
+            Effect.sync(() => {
+              egressProxy.port = 7890;
+            }).pipe(Effect.andThen(close)),
+        );
+        clearUsageQuotaProbeCache();
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fileSystem.makeTempDirectoryScoped();
+        const profile = antigravityProfileDirectory(stateDir, "antigravity");
+        yield* fileSystem.makeDirectory(path.join(profile, "antigravity-acp"), { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(profile, "antigravity-acp", "acp_token.json"),
+          JSON.stringify({ client_id: "id", client_secret: "secret", refresh_token: "refresh" }),
+        );
+        const settings = {
+          providerInstances: { antigravity: { driver: "antigravity" } },
+        } as never;
+        const limits = yield* readInstanceUsageLimits(settings, "antigravity", { stateDir });
+        assert.strictEqual(limits?.unavailable?.reason, "probeFailed");
+        assert.include(limits?.unavailable?.message ?? "", "reset");
+      }).pipe(Effect.scoped, Effect.provide(layers));
+    },
   );
 
   it.live("kiro probe is selected for acpRegistry instance with commandPath", () =>
