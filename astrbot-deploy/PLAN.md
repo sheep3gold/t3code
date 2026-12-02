@@ -48,12 +48,12 @@ sudo docker exec -e PYTHONPATH=/tmp/tts-voice-verification:/AstrBot \
 
 ## 对 124 的影响
 
-| 项 | 改动 | 可逆性 |
-|---|---|---|
-| Docker | 新增一个容器 `astrbot`，内存上限 1G、CPU 1 核 | `docker compose down` 即停 |
-| 端口 | 127.0.0.1:6185（部署前要确认没被占用） | 随容器释放 |
-| 磁盘 | `/home/ubuntu/workspace/astrbot-deploy/data` | 删目录即清 |
-| nginx / systemd / /etc / DNS | **不动** | — |
+| 项                           | 改动                                          | 可逆性                     |
+| ---------------------------- | --------------------------------------------- | -------------------------- |
+| Docker                       | 新增一个容器 `astrbot`，内存上限 1G、CPU 1 核 | `docker compose down` 即停 |
+| 端口                         | 127.0.0.1:6185（部署前要确认没被占用）        | 随容器释放                 |
+| 磁盘                         | `/home/ubuntu/workspace/astrbot-deploy/data`  | 删目录即清                 |
+| nginx / systemd / /etc / DNS | **不动**                                      | —                          |
 
 ## 部署步骤
 
@@ -64,10 +64,21 @@ sudo docker exec -e PYTHONPATH=/tmp/tts-voice-verification:/AstrBot \
 5. **接钉钉**：在「机器人 → 创建 → 钉钉 → 扫码一键创建」里操作，钉钉开放平台的事件订阅选「Stream 模式推送」，然后发布版本，再把机器人拉进群。这一步要钉钉组织管理员权限。
 6. **接 MCP**（插件 → MCP → +，传输方式选 Streamable HTTP）：
    ```json
-   {"transport":"streamable_http","url":"http://100.65.172.61:8770/mcp/","headers":{"X-Tool-Token":"<tool-hub token>"},"timeout":60,"sse_read_timeout":600}
+   {
+     "transport": "streamable_http",
+     "url": "http://100.65.172.61:8770/mcp/",
+     "headers": { "X-Tool-Token": "<tool-hub token>" },
+     "timeout": 60,
+     "sse_read_timeout": 600
+   }
    ```
    ```json
-   {"transport":"streamable_http","url":"https://milvus.zxytech.cn/mcp","headers":{"Authorization":"Bearer <milvus key>"},"timeout":30}
+   {
+     "transport": "streamable_http",
+     "url": "https://milvus.zxytech.cn/mcp",
+     "headers": { "Authorization": "Bearer <milvus key>" },
+     "timeout": 30
+   }
    ```
    key 由你在后台网页里填，不经过我。
 7. **建一个「群聊助手」人格**（见下一节），并设成钉钉会话的默认人格。私有群可放开全部工具；公共群必须做白名单。
@@ -77,11 +88,11 @@ sudo docker exec -e PYTHONPATH=/tmp/tts-voice-verification:/AstrBot \
 
 公共群里任何人都能 @ 它，默认人格会开放**全部**工具，所以必须自定义人格做限制。
 
-| 开放 | 不开放（原因） |
-|---|---|
-| Milvus：`search_knowledge`、`list_knowledge_bases` | `add_knowledge`、`delete_knowledge`、`create_knowledge_base`（群成员能借它写入或删除你的知识库） |
+| 开放                                                                                                                                                                    | 不开放（原因）                                                                                                                                                                            |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Milvus：`search_knowledge`、`list_knowledge_bases`                                                                                                                      | `add_knowledge`、`delete_knowledge`、`create_knowledge_base`（群成员能借它写入或删除你的知识库）                                                                                          |
 | tool-hub：`web_fetch`、`asr_transcribe`、`vision_extract`、`vision_presets`、`tts_voices`、`recipe_from_douyin`、`recipe_task_status`；本地插件：`tts_speak_with_voice` | MCP `tts_speak`（已换本地语音桥接）、`ocr_*`（消耗 MinerU 每日额度）、`media_save_douyin`（会写 NAS）、`xhs_*`（默认关闭，扫码流程未验证）、`tts_job`、`asr_job`（长任务，占 124 的 CPU） |
-| AstrBot：不开「使用电脑能力」和 Agent 沙箱 | 否则群成员能在容器里执行代码 |
+| AstrBot：不开「使用电脑能力」和 Agent 沙箱                                                                                                                              | 否则群成员能在容器里执行代码                                                                                                                                                              |
 
 私有群可放开全部工具（见 enable_all_tools.py）。更稳妥的做法是给 AstrBot 单独申请一把 Milvus key，日后要撤销时不影响别的调用方。milvus-api 支持配置多把 key（逗号分隔）；它是否支持只读 key，我没有查证。
 
@@ -99,4 +110,5 @@ sudo docker exec -e PYTHONPATH=/tmp/tts-voice-verification:/AstrBot \
 cd /home/ubuntu/workspace/astrbot-deploy && sudo docker compose down
 rm -rf data            # 可选，会清掉配置和聊天记录
 ```
+
 最后在钉钉开放平台删除应用，并撤销给它的 Milvus key。
