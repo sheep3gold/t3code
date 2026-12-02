@@ -41,9 +41,36 @@ echo "build number: $NEXT_BUILD (ASC max+1)" >>"$LOG"
 
 cd "$REPO/apps/mobile" || exit 9
 IPA="$REPO/$NAME.ipa"
+
+# eas build --local 会把装着本地分发证书私钥的 eas-build-*.keychain 挂进用户搜索列表 25–35 分钟，
+# 同机云念/问渠的 xcodebuild -exportArchive 看见它就改用这把证书而炸掉（errSecInternalComponent）。
+# 它们的出包脚本导出时持这把全机签名锁：等它们导出完再起 EAS，EAS 跑完前一直持着。
+LANE="$HOME/Library/Application Support/ios-codesign.lock"
+lane_wait="${T3_IOS_SIGNING_WAIT_SEC:-900}"
+lane_got=0
+lane_announced=0
+for _ in $(seq 1 $((lane_wait / 10))); do
+  if mkdir "$LANE" 2>/dev/null; then lane_got=1; break; fi
+  holder=$(cat "$LANE/pid" 2>/dev/null || true)
+  if [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; then rm -rf "$LANE"; continue; fi
+  (( lane_announced )) || { echo "Waiting for the iOS signing lane (pid ${holder:-?}, $(cat "$LANE/holder" 2>/dev/null))" >>"$LOG"; lane_announced=1; }
+  sleep 10
+done
+if [[ "$lane_got" == 1 ]]; then
+  echo $$ > "$LANE/pid"; echo t3code > "$LANE/holder"
+  trap 'rm -rf "$LANE"' EXIT
+else
+  echo "WARN: 签名锁 ${lane_wait}s 内没放开，照常起 EAS（云念/问渠的导出可能要等这次构建跑完）" >>"$LOG"
+fi
+
 "$EAS" build --platform ios --profile fork-testflight --local --non-interactive --output "$IPA" >>"$LOG" 2>&1
 RC=$?
 echo "EXIT:$RC" >>"$LOG"
+# 持锁期间没有别的 EAS 在跑，搜索列表里还剩 eas-build-* 就是这次构建被杀留下的，清掉免得挡住云念/问渠的导出。
+while read -r kc; do
+  echo "Removing leftover keychain: $kc" >>"$LOG"
+  security delete-keychain "$kc" >>"$LOG" 2>&1 || true
+done < <(security list-keychains -d user | tr -d ' "' | grep 'eas-build-.*keychain$' || true)
 if [ "$RC" != 0 ]; then
   echo "BUILD FAILED, log: $LOG"
   grep -m3 -E "error:|Error:|Unable to resolve" "$LOG" | tail -3
