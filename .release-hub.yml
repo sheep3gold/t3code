@@ -49,3 +49,9 @@ verification:
   logs:
     required: false
     reason: "T3 服务器日志只在 journald（t3code.service），未接入 OpenObserve applog"
+
+# main 推进后让 mac-home 出 TestFlight 包，和云念/问渠同一套（经 SSH 跑仓库里的脚本）。
+# 只在 iOS 输入有变化时才打：scripts/release_ios.sh 比较上次打过的 SHA，
+# 只改服务端/网页的发布直接跳过，不烧 build 号。
+post_publish:
+  - 'ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 mac-home ''cd ~/t3code-ios-local && git fetch -q origin main && git checkout -q main && git merge -q --ff-only origin/main && bash scripts/release_ios.sh'''
