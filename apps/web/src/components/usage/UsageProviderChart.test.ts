@@ -41,6 +41,9 @@ describe("buildPeriodColumns", () => {
       { provider: "opencode", value: 0 },
       { provider: "antigravity", value: 0 },
       { provider: "pi", value: 5 },
+      { provider: "kimi", value: 0 },
+      { provider: "minimax", value: 0 },
+      { provider: "kiro", value: 0 },
       { provider: "muse", value: 7 },
     ]);
   });
