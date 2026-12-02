@@ -66,19 +66,27 @@ jobs:
 
       # main's first parent is the main it replaced, so a merge commit diffs
       # against the fork's previous main: upstream's changes and the fork's own.
-      # On a branch push the diff is what the push added: the branch tip it
-      # replaced. A slip is then caught on the branch instead of on main.
+      # A branch is diffed from where it left main: what it adds on top of it.
+      # Not from the tip the push replaced. release-hub merges main into a
+      # branch cut from an older main and pushes the result, and that diff is
+      # main's whole delta: a branch that changes nothing reran the full gate
+      # until it timed out.
       - name: Resolve the diff base
         id: base
         run: |
           if [ "$GITHUB_REF_NAME" = "main" ]; then
             base=$(git rev-parse HEAD^1)
           else
-            base="${{ github.event.before }}"
-            if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-              timeout 60 git fetch --no-tags --depth=2 origin "$base" || true
+            # Commits and trees only: merge-base and a name-only diff never
+            # read blobs.
+            timeout 120 git fetch --no-tags --filter=blob:none --depth=500 origin \
+              "+refs/heads/main:refs/remotes/origin/main" \
+              "+refs/heads/$GITHUB_REF_NAME:refs/remotes/origin/$GITHUB_REF_NAME" || true
+            base=$(git merge-base HEAD origin/main 2>/dev/null || true)
+            if [ -z "$base" ]; then
+              base="${{ github.event.before }}"
+              git cat-file -e "$base^{commit}" 2>/dev/null || base=$(git rev-parse HEAD^)
             fi
-            git cat-file -e "$base^{commit}" 2>/dev/null || base=$(git rev-parse HEAD^)
           fi
           echo "sha=$base" >> "$GITHUB_OUTPUT"
 
