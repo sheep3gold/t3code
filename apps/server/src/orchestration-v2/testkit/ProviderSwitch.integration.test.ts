@@ -8106,11 +8106,12 @@ describe("orchestration v2 provider switching", () => {
           yield* orchestrator.dispatch(commands[1]!);
           yield* waitForIdle(threadId);
           yield* orchestrator.dispatch(commands[2]!);
+          yield* waitForIdle(threadId);
+          // The queued run applies the picker's selection when it starts, not at dispatch.
           assert.deepEqual(
             (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection,
             CLAUDE_MODEL_SELECTION,
           );
-          yield* waitForIdle(threadId);
           // Switching to Claude already released Codex's session.
           assert.equal(
             (yield* orchestrator.getThreadProjection(threadId)).providerSessions.find(
@@ -8119,11 +8120,12 @@ describe("orchestration v2 provider switching", () => {
             undefined,
           );
           yield* orchestrator.dispatch(commands[3]!);
+          const settled = yield* waitForIdle(threadId);
           assert.deepEqual(
             (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection,
             CODEX_MODEL_SELECTION,
           );
-          return yield* waitForIdle(threadId);
+          return settled;
         }).pipe(
           Effect.provide(
             ProviderReplayHarness.layerWithRegistry(
@@ -8307,11 +8309,12 @@ describe("orchestration v2 provider switching", () => {
           yield* orchestrator.dispatch(commands[1]!);
           yield* waitForIdle(threadId);
           yield* orchestrator.dispatch(commands[2]!);
+          yield* waitForIdle(threadId);
+          // The queued run applies the picker's selection when it starts, not at dispatch.
           assert.deepEqual(
             (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection,
             CLAUDE_MODEL_SELECTION,
           );
-          yield* waitForIdle(threadId);
           // Switching to Claude already released Codex's session.
           assert.equal(
             (yield* orchestrator.getThreadProjection(threadId)).providerSessions.find(
@@ -8320,11 +8323,12 @@ describe("orchestration v2 provider switching", () => {
             undefined,
           );
           yield* orchestrator.dispatch(commands[3]!);
+          const settled = yield* waitForIdle(threadId);
           assert.deepEqual(
             (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection,
             CODEX_MODEL_SELECTION,
           );
-          return yield* waitForIdle(threadId);
+          return settled;
         }).pipe(
           Effect.provide(
             ProviderReplayHarness.layerWithRegistry(

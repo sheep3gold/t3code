@@ -1,6 +1,10 @@
 import type { ProjectId } from "@t3tools/contracts";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
-import { generateSpreadPinOrderKeys, pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
+import {
+  generateSpreadPinOrderKeys,
+  LEADING_ORDER_TIER,
+  pinOrderKeyBetween,
+} from "@t3tools/shared/pinOrderKey";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
@@ -301,11 +305,39 @@ function activeThreadActivityMs(
   return latest ?? 0;
 }
 
+const IMPLIED_KEY_WIDTH = 10;
+const IMPLIED_KEY_MAX_MS = 26 ** IMPLIED_KEY_WIDTH - 1;
+
+/**
+ * Sort key for the Active section. A thread nobody arranged takes an implied
+ * key from its last activity, newest first, in a tier ahead of every arranged
+ * key, so the key order matches the activity order of the list. A move then
+ * only writes the moved thread, even beside threads whose server is offline.
+ */
+export function activeThreadSortKey(
+  thread: {
+    readonly createdAt: string;
+    readonly unsettledAt?: string | null | undefined;
+    readonly activeOrderKey?: string | null | undefined;
+  } & ActiveThreadActivityInput,
+): string {
+  if (thread.activeOrderKey != null) return thread.activeOrderKey;
+  let value =
+    IMPLIED_KEY_MAX_MS - Math.min(Math.max(activeThreadActivityMs(thread), 0), IMPLIED_KEY_MAX_MS);
+  let digits = "";
+  for (let index = 0; index < IMPLIED_KEY_WIDTH; index += 1) {
+    digits = String.fromCharCode(97 + (value % 26)) + digits;
+    value = Math.floor(value / 26);
+  }
+  // A trailing "a" leaves no room to place a thread directly above this one.
+  return `${LEADING_ORDER_TIER}${digits}n`;
+}
+
 /**
  * Active list order, one sort shared by web and mobile: running work leads,
- * then everything else. Both groups follow last activity, newest first, so a
- * just-finished thread sits right under the working ones. Manually arranged
- * keys keep their run at the bottom of the block.
+ * then everything else by sort key, so a just-finished thread sits right under
+ * the working ones and a manually arranged key keeps its run at the bottom of
+ * the block.
  */
 export function sortActiveThreadsByOrderKey<
   T extends {
@@ -322,20 +354,19 @@ export function sortActiveThreadsByOrderKey<
     left.id.localeCompare(right.id) ||
     (left.environmentId ?? "").localeCompare(right.environmentId ?? "");
   const activity = new Map(threads.map((thread) => [thread, activeThreadActivityMs(thread)]));
-  const byActivity = (left: T, right: T) =>
-    activity.get(right)! - activity.get(left)! || identityTiebreak(left, right);
   const working: T[] = [];
   const rest: T[] = [];
-  const keyed: T[] = [];
   for (const thread of threads) {
-    if (threadRuntimeIsActive(thread.runtime)) working.push(thread);
-    else if (thread.activeOrderKey != null) keyed.push(thread);
-    else rest.push(thread);
+    (threadRuntimeIsActive(thread.runtime) ? working : rest).push(thread);
   }
-  keyed.sort((left, right) => {
-    const leftKey = left.activeOrderKey!;
-    const rightKey = right.activeOrderKey!;
-    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : identityTiebreak(left, right);
+  working.sort(
+    (left, right) => activity.get(right)! - activity.get(left)! || identityTiebreak(left, right),
+  );
+  const keys = new Map(rest.map((thread) => [thread, activeThreadSortKey(thread)]));
+  rest.sort((left, right) => {
+    const leftKey = keys.get(left)!;
+    const rightKey = keys.get(right)!;
+    return (leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0) || identityTiebreak(left, right);
   });
-  return [...working.sort(byActivity), ...rest.sort(byActivity), ...keyed];
+  return [...working, ...rest];
 }

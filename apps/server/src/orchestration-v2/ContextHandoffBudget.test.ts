@@ -278,8 +278,9 @@ describe("handoff budget", () => {
     };
     assert.isBelow(handoffBudget(base), 16_000);
     assert.isBelow(handoffBudget({ ...base, nativeContextEstimate: 8_000 }), handoffBudget(base));
-    assert.equal(handoffBudget({ ...base, userText: "界".repeat(30_000) }), 0);
-    assert.equal(
+    // A request that cannot fit the window yields a negative budget, not a clamped zero.
+    assert.isBelow(handoffBudget({ ...base, userText: "界".repeat(30_000) }), 0);
+    assert.isBelow(
       handoffBudget({
         ...base,
         providerThread: {
@@ -302,7 +303,7 @@ describe("handoff budget", () => {
       const withImage = handoffBudget({ ...base, attachments });
       assert.isAbove(withImage, 4_000);
       assert.isBelow(withImage, handoffBudget(base));
-      assert.equal(handoffBudget({ ...base, attachments: [...attachments, ...attachments] }), 0);
+      assert.isBelow(handoffBudget({ ...base, attachments: [...attachments, ...attachments] }), 0);
       assert.equal(
         handoffBudget({
           ...base,
@@ -424,7 +425,8 @@ describe("handoff budget", () => {
         providerThread,
         nativeContextEstimate: 120_000,
       }),
-      0,
+      // The request itself no longer fits the 128k window, so the budget goes negative.
+      -24_015,
     );
   });
   it("reserves context for image batches up to the attachment limit, honoring smaller known windows", () => {
@@ -444,7 +446,6 @@ describe("handoff budget", () => {
         })),
       };
       const budget = handoffBudget(input);
-      assert.isAtLeast(budget, 0);
       assert.isAtMost(budget, previousBudget);
       previousBudget = budget;
       if (count <= 3) assert.equal(budget, 64_000);
@@ -452,14 +453,14 @@ describe("handoff budget", () => {
         assert.isAbove(budget, 0);
         assert.isBelow(budget, 64_000);
       }
-      if (count === PROVIDER_SEND_TURN_MAX_ATTACHMENTS) assert.equal(budget, 0);
+      if (count === PROVIDER_SEND_TURN_MAX_ATTACHMENTS) assert.isBelow(budget, 0);
       if (budget > 0) {
         const selected = selectHistory({ messages, coverage: "Recover omitted history", budget });
         assert.isAtMost(historyCost(selected.messages, selected.context), budget);
       }
       assert.equal(handoffBudget({ ...input, modelContextWindow: 2_000_000 }), 64_000);
       // 20k window: half is reserved for work, then 27 prompt bytes and 8,192 per image.
-      const smallWindowBudget = count === 1 ? 1_781 : 0;
+      const smallWindowBudget = count === 1 ? 1_781 : 10_000 - 27 - 8_192 * count;
       assert.equal(handoffBudget({ ...input, modelContextWindow: 20_000 }), smallWindowBudget);
       assert.equal(
         handoffBudget({
@@ -712,7 +713,8 @@ describe("handoff delivery", () => {
       const result = yield* deliverContextHandoffs({
         handoffs: [handoff],
         providerThread,
-        budget: 0,
+        // The request still fits; only the handoff bookkeeping does not.
+        budget: 200,
         alreadyDeliveredItemIds: new Set(),
         inject: (value) =>
           Effect.sync(() => {
@@ -724,6 +726,26 @@ describe("handoff delivery", () => {
       assert.equal(result._tag, "Success");
       assert.deepEqual(injected?.messages, []);
       assert.include(injected?.context ?? "", "t3_thread_read");
+    }),
+  );
+
+  it.effect("fails when the request itself no longer fits the window", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const result = yield* deliverContextHandoffs({
+        handoffs: [handoff],
+        providerThread,
+        budget: -1,
+        alreadyDeliveredItemIds: new Set(),
+        inject: () =>
+          Effect.sync(() => {
+            calls++;
+            return true;
+          }),
+        persist: () => Effect.void,
+      }).pipe(Effect.result);
+      assert.equal(result._tag, "Failure");
+      assert.equal(calls, 0);
     }),
   );
 });
