@@ -1,143 +1,198 @@
 # 工作区里的服务仓，用 gitlink 跟着走。
 # URL 指到提交真正所在的那个仓。
+
+[submodule "book-sync"]
+	path = book-sync
+	url = https://github.com/sheep3gold/book-sync.git
+
 [submodule "inbox-hub"]
 	path = inbox-hub
 	url = https://github.com/sheep3gold/inbox-hub.git
+
 [submodule "photocraft-deploy"]
 	path = photocraft-deploy
 	url = https://github.com/sheep3gold/photocraft-deploy.git
+
 [submodule "qoder2api-hub-zxy"]
 	path = qoder2api-hub-zxy
 	url = https://github.com/shuishuipingan/qoder2api-hub.git
+
 [submodule "sandbox-hub"]
 	path = sandbox-hub
 	url = https://github.com/sheep3gold/sandbox-hub.git
-[submodule "wkzxy/ai-ops"]
-	path = wkzxy/ai-ops
-	url = https://github.com/sheep3gold/ai-ops.git
-[submodule "wkzxy/approval-center"]
-	path = wkzxy/approval-center
-	url = https://github.com/sheep3gold/approval-center.git
-[submodule "wkzxy/assistant-hub"]
-	path = wkzxy/assistant-hub
-	url = https://github.com/sheep3gold/assistant-hub.git
-[submodule "wkzxy/cls-mcp"]
-	path = wkzxy/cls-mcp
-	url = https://github.com/sheep3gold/cls-mcp.git
-[submodule "wkzxy/code-mcp"]
-	path = wkzxy/code-mcp
-	url = https://github.com/sheep3gold/code-mcp.git
-[submodule "wkzxy/config-ui"]
-	path = wkzxy/config-ui
-	url = https://github.com/sheep3gold/config-ui.git
-[submodule "wkzxy/content-hub"]
-	path = wkzxy/content-hub
-	url = https://github.com/sheep3gold/content-hub.git
-[submodule "wkzxy/data-hub"]
-	path = wkzxy/data-hub
-	url = https://github.com/sheep3gold/data-hub.git
-[submodule "wkzxy/data-insight"]
-	path = wkzxy/data-insight
-	url = https://github.com/sheep3gold/data-insight.git
-[submodule "wkzxy/dingtalk-notifier"]
-	path = wkzxy/dingtalk-notifier
-	url = https://github.com/sheep3gold/dingtalk-notifier.git
-[submodule "wkzxy/doc-core"]
-	path = wkzxy/doc-core
-	url = https://github.com/sheep3gold/doc-core.git
-[submodule "wkzxy/dsa"]
-	path = wkzxy/dsa
-	url = https://github.com/sheep3gold/dsa.git
-[submodule "wkzxy/etcd-config"]
-	path = wkzxy/etcd-config
-	url = https://github.com/sheep3gold/etcd-config.git
-[submodule "wkzxy/grokMachine"]
-	path = wkzxy/grokMachine
-	url = https://github.com/sheep3gold/grokMachine.git
-[submodule "wkzxy/homeplus"]
-	path = wkzxy/homeplus
-	url = https://github.com/sheep3gold/homeplus.git
-[submodule "wkzxy/homeplus-mcp"]
-	path = wkzxy/homeplus-mcp
-	url = https://github.com/sheep3gold/homeplus-mcp.git
-[submodule "wkzxy/job-center"]
-	path = wkzxy/job-center
-	url = https://github.com/sheep3gold/job-center.git
-[submodule "wkzxy/king-tank"]
-	path = wkzxy/king-tank
-	url = https://github.com/sheep3gold/king-tank.git
-[submodule "wkzxy/logging-platform"]
-	path = wkzxy/logging-platform
-	url = https://github.com/sheep3gold/logging-platform.git
-[submodule "wkzxy/memsearch-api"]
-	path = wkzxy/memsearch-api
-	url = https://github.com/sheep3gold/memsearch-api.git
-[submodule "wkzxy/milvus-core"]
-	path = wkzxy/milvus-core
-	url = https://github.com/sheep3gold/milvus-core.git
-[submodule "wkzxy/model-gateway"]
-	path = wkzxy/model-gateway
-	url = https://github.com/sheep3gold/model-gateway.git
-[submodule "wkzxy/monitoring"]
-	path = wkzxy/monitoring
-	url = https://github.com/sheep3gold/monitoring.git
-[submodule "wkzxy/msghub"]
-	path = wkzxy/msghub
-	url = https://github.com/sheep3gold/msghub.git
-[submodule "wkzxy/oss-radar"]
-	path = wkzxy/oss-radar
-	url = https://github.com/sheep3gold/oss-radar.git
+
+[submodule "server-backup"]
+	path = server-backup
+	url = https://github.com/sheep3gold/server-backup.git
+
 [submodule "wkzxy/ParentSkill"]
 	path = wkzxy/ParentSkill
 	url = https://github.com/sheep3gold/ParentSkill.git
+
+[submodule "wkzxy/ai-ops"]
+	path = wkzxy/ai-ops
+	url = https://github.com/sheep3gold/ai-ops.git
+
+[submodule "wkzxy/approval-center"]
+	path = wkzxy/approval-center
+	url = https://github.com/sheep3gold/approval-center.git
+
+[submodule "wkzxy/assistant-hub"]
+	path = wkzxy/assistant-hub
+	url = https://github.com/sheep3gold/assistant-hub.git
+
+[submodule "wkzxy/cls-mcp"]
+	path = wkzxy/cls-mcp
+	url = https://github.com/sheep3gold/cls-mcp.git
+
+[submodule "wkzxy/code-mcp"]
+	path = wkzxy/code-mcp
+	url = https://github.com/sheep3gold/code-mcp.git
+
+[submodule "wkzxy/config-ui"]
+	path = wkzxy/config-ui
+	url = https://github.com/sheep3gold/config-ui.git
+
+[submodule "wkzxy/content-hub"]
+	path = wkzxy/content-hub
+	url = https://github.com/sheep3gold/content-hub.git
+
+[submodule "wkzxy/data-hub"]
+	path = wkzxy/data-hub
+	url = https://github.com/sheep3gold/data-hub.git
+
+[submodule "wkzxy/data-insight"]
+	path = wkzxy/data-insight
+	url = https://github.com/sheep3gold/data-insight.git
+
+[submodule "wkzxy/dingtalk-notifier"]
+	path = wkzxy/dingtalk-notifier
+	url = https://github.com/sheep3gold/dingtalk-notifier.git
+
+[submodule "wkzxy/doc-core"]
+	path = wkzxy/doc-core
+	url = https://github.com/sheep3gold/doc-core.git
+
+[submodule "wkzxy/dsa"]
+	path = wkzxy/dsa
+	url = https://github.com/sheep3gold/dsa.git
+
+[submodule "wkzxy/etcd-config"]
+	path = wkzxy/etcd-config
+	url = https://github.com/sheep3gold/etcd-config.git
+
+[submodule "wkzxy/grokMachine"]
+	path = wkzxy/grokMachine
+	url = https://github.com/sheep3gold/grokMachine.git
+
+[submodule "wkzxy/homeplus"]
+	path = wkzxy/homeplus
+	url = https://github.com/sheep3gold/homeplus.git
+
+[submodule "wkzxy/homeplus-mcp"]
+	path = wkzxy/homeplus-mcp
+	url = https://github.com/sheep3gold/homeplus-mcp.git
+
+[submodule "wkzxy/job-center"]
+	path = wkzxy/job-center
+	url = https://github.com/sheep3gold/job-center.git
+
+[submodule "wkzxy/king-tank"]
+	path = wkzxy/king-tank
+	url = https://github.com/sheep3gold/king-tank.git
+
+[submodule "wkzxy/logging-platform"]
+	path = wkzxy/logging-platform
+	url = https://github.com/sheep3gold/logging-platform.git
+
+[submodule "wkzxy/memsearch-api"]
+	path = wkzxy/memsearch-api
+	url = https://github.com/sheep3gold/memsearch-api.git
+
+[submodule "wkzxy/milvus-core"]
+	path = wkzxy/milvus-core
+	url = https://github.com/sheep3gold/milvus-core.git
+
+[submodule "wkzxy/model-gateway"]
+	path = wkzxy/model-gateway
+	url = https://github.com/sheep3gold/model-gateway.git
+
+[submodule "wkzxy/monitoring"]
+	path = wkzxy/monitoring
+	url = https://github.com/sheep3gold/monitoring.git
+
+[submodule "wkzxy/msghub"]
+	path = wkzxy/msghub
+	url = https://github.com/sheep3gold/msghub.git
+
+[submodule "wkzxy/oss-radar"]
+	path = wkzxy/oss-radar
+	url = https://github.com/sheep3gold/oss-radar.git
+
 [submodule "wkzxy/push-hub"]
 	path = wkzxy/push-hub
 	url = https://github.com/sheep3gold/push-hub.git
+
 [submodule "wkzxy/qa-service"]
 	path = wkzxy/qa-service
 	url = https://github.com/sheep3gold/qa-service.git
+
 [submodule "wkzxy/quant-desk"]
 	path = wkzxy/quant-desk
 	url = https://github.com/sheep3gold/quant-desk.git
+
 [submodule "wkzxy/quote-hub"]
 	path = wkzxy/quote-hub
 	url = https://github.com/sheep3gold/quote-hub.git
+
 [submodule "wkzxy/realtime-hub"]
 	path = wkzxy/realtime-hub
 	url = https://github.com/sheep3gold/realtime-hub.git
+
 [submodule "wkzxy/release-hub"]
 	path = wkzxy/release-hub
 	url = https://github.com/sheep3gold/release-hub.git
+
 [submodule "wkzxy/sms-hub"]
 	path = wkzxy/sms-hub
 	url = https://github.com/sheep3gold/sms-hub.git
+
 [submodule "wkzxy/t3code"]
 	path = wkzxy/t3code
 	url = https://github.com/sheep3gold/t3code.git
+
 [submodule "wkzxy/tool-hub"]
 	path = wkzxy/tool-hub
 	url = https://github.com/sheep3gold/tool-hub.git
+
 [submodule "wkzxy/tunnel-hub"]
 	path = wkzxy/tunnel-hub
 	url = https://github.com/sheep3gold/tunnel-hub.git
+
 [submodule "wkzxy/vibecoding"]
 	path = wkzxy/vibecoding
 	url = https://github.com/sheep3gold/vibecoding.git
+
 [submodule "wkzxy/web-hub"]
 	path = wkzxy/web-hub
 	url = https://github.com/sheep3gold/web-hub.git
+
 [submodule "wkzxy/wenqu"]
 	path = wkzxy/wenqu
 	url = https://github.com/sheep3gold/wenqu.git
+
 [submodule "wkzxy/wenqu-desk"]
 	path = wkzxy/wenqu-desk
 	url = https://github.com/sheep3gold/wenqu-desk.git
+
 [submodule "wkzxy/y4"]
 	path = wkzxy/y4
 	url = https://github.com/sheep3gold/y4.git
+
 [submodule "wkzxy/zx-cli"]
 	path = wkzxy/zx-cli
 	url = https://github.com/sheep3gold/zx-cli.git
+
 [submodule "workbuddy2api-hub-zxy"]
 	path = workbuddy2api-hub-zxy
 	url = https://github.com/sheep3gold/workbuddy2api-hub-zxy.git
