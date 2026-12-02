@@ -1,0 +1,5 @@
+name: tts_voice
+display_name: 钉钉语音朗读
+version: "0.2.0"
+author: zxy
+desc: 调用 tool-hub 合成并发送可播放语音；密钥只在服务端读取。

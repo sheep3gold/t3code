@@ -1,0 +1,30 @@
+# AstrBot 钉钉群聊 bot（124）
+# 已上线。用法：cd /home/ubuntu/workspace/astrbot-deploy && sudo docker compose up -d
+services:
+  astrbot:
+    # 国内拉 Docker Hub 不稳定，走 DaoCloud 镜像。升级：改这里的版本号再 docker compose up -d。
+    # 钉钉扫码一键建机器人需要 >= v4.25.0。
+    # 2026-10-31 首次部署拉到的是 v4.29.4（pyproject.toml 实测）。
+    # 本地补丁版：上游 v4.29.4 + patches/（MCP 工具遵守停用名单）。基础版本在 Dockerfile 的 FROM。
+    build: .
+    image: astrbot-local:v4.29.4-p1
+    container_name: astrbot
+    restart: unless-stopped
+    ports:
+      # 管理后台只绑回环，不上公网、不走 nginx。访问方式：ssh -L 6185:127.0.0.1:6185 124
+      - "127.0.0.1:6185:6185"
+      # 6199 是 OneBot/QQ 反向 ws 用的，钉钉 Stream 模式是出站长连接，不需要，所以不映射
+    volumes:
+      - ./data:/AstrBot/data
+      # 自维护插件：源码与 data 分离，重建容器不丢配置、不复制聊天库。
+      - ./plugins:/AstrBot/data/plugins
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      - TZ=Asia/Shanghai
+    mem_limit: 1g
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
