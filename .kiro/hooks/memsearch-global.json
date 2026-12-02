@@ -1,0 +1,28 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "全局记忆召回（memsearch）",
+      "description": "用户提交消息时从全局语义记忆库检索并注入上下文。",
+      "trigger": "UserPromptSubmit",
+      "action": {
+        "type": "command",
+        "command": "python3 /home/ubuntu/workspace/wkzxy/memsearch-api/claude-plugin/recall.py"
+      },
+      "timeout": 15,
+      "enabled": true
+    },
+    {
+      "name": "全局记忆捕获（memsearch）",
+      "description": "本轮结束时摘要并写入全局记忆库。",
+      "trigger": "Stop",
+      "action": {
+        "type": "command",
+        "command": "python3 /home/ubuntu/workspace/wkzxy/memsearch-api/kiro-plugin/capture.py"
+      },
+      "timeout": 300,
+      "enabled": true
+    }
+  ],
+  "description": "全局语义记忆召回：检索全部客户端共享的 memsearch 记忆。"
+}

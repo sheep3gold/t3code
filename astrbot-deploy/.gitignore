@@ -1,0 +1,16 @@
+# Deployment artifacts
+data/
+secrets/
+__pycache__/
+*.pyc
+*.pyo
+*.bak-*
+persona.bak-*
+compose.yml.bak-*
+
+# Build artifacts
+plugins/tts_voice/__pycache__/
+
+# Local scripts
+astr.py
+upstream-issue.md
