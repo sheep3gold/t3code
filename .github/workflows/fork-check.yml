@@ -7,6 +7,11 @@ on:
   push:
     branches:
       - main
+      # The fork's own dev branches: a slip is caught here, before release-hub
+      # merges the branch into main and puts it on the release record.
+      - fix/**
+      - feat/**
+      - chore/**
   workflow_dispatch:
 
 permissions:
@@ -61,5 +66,21 @@ jobs:
 
       # main's first parent is the main it replaced, so a merge commit diffs
       # against the fork's previous main: upstream's changes and the fork's own.
-      - name: Check the changes since the previous main
-        run: vp run check:changed "$(git rev-parse HEAD^1)" --timeout 3000
+      # On a branch push the diff is what the push added: the branch tip it
+      # replaced. A slip is then caught on the branch instead of on main.
+      - name: Resolve the diff base
+        id: base
+        run: |
+          if [ "$GITHUB_REF_NAME" = "main" ]; then
+            base=$(git rev-parse HEAD^1)
+          else
+            base="${{ github.event.before }}"
+            if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              timeout 60 git fetch --no-tags --depth=2 origin "$base" || true
+            fi
+            git cat-file -e "$base^{commit}" 2>/dev/null || base=$(git rev-parse HEAD^)
+          fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+
+      - name: Check the changes since the base
+        run: vp run check:changed "${{ steps.base.outputs.sha }}" --timeout 3000
