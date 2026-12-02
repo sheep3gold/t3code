@@ -163,7 +163,7 @@ const layerTest = Layer.mergeAll(
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerPlatformTest),
 );
@@ -6287,6 +6287,10 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       });
 
       const afterSequence = yield* sink.latestSequence();
+      // The fork holds a queue only when threads stop at a server update; the harness
+      // default continues them, which would run this follow-up instead of holding it.
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({ continueThreadsAfterServerUpdate: false });
       yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
       yield* sink.stream({ afterSequence, eventType: "subagent.updated" }).pipe(
         Stream.filter(
@@ -6297,6 +6301,9 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         ),
         Stream.take(1),
         Stream.runDrain,
+        Effect.ensuring(
+          settings.updateSettings({ continueThreadsAfterServerUpdate: true }).pipe(Effect.ignore),
+        ),
       );
 
       const recovered = yield* orchestrator.getThreadProjection(threadId);

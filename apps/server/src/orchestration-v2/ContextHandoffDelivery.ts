@@ -93,7 +93,9 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     if (historyCost(selected.messages, selected.context) > budget) {
       if (input.deferInline)
         return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
-      if (input.failOnOverflow) return yield* new ContextHandoffBudgetError();
+      // A negative budget means the request itself no longer fits the window, which a
+      // pointer cannot save.
+      if (input.failOnOverflow || budget < 0) return yield* new ContextHandoffBudgetError();
       // The target window cannot hold even the coverage header. Failing here
       // would block the user's turn on bookkeeping, so hand over a pointer
       // instead: every item stays recoverable through t3_thread_read.

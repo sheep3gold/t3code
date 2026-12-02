@@ -130,6 +130,8 @@ export function handoffByteCap(tokenCap: number): number {
 }
 
 // One UTF-8 byte per remaining token keeps the native context window reservation pessimistic.
+// A negative result means the request itself cannot fit the window, which a recovery
+// pointer cannot save.
 export function handoffBudget(input: {
   readonly tokenCap: number;
   readonly userText: string;
@@ -149,10 +151,7 @@ export function handoffBudget(input: {
     Buffer.byteLength(JSON.stringify(input.userText)) + attachmentTokenAllowance(input.attachments);
   // Small windows would otherwise reserve all of themselves for work.
   const workReserve = Math.min(Math.max(16_000, Math.ceil(window / 4)), Math.ceil(window / 2));
-  return Math.max(
-    0,
-    Math.min(handoffByteCap(input.tokenCap), window - native - current - workReserve),
-  );
+  return Math.min(handoffByteCap(input.tokenCap), window - native - current - workReserve);
 }
 
 export function historicalMessage(
