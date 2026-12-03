@@ -89,11 +89,11 @@ export function useWorktreeSetup(input: {
         })
       : null,
   );
-  const latestSnapshot = snapshotQuery.data;
+  const latestSnapshot = snapshotQuery.isSuccess ? snapshotQuery.data : undefined;
   const [heldFor, setHeldFor] = useState<{
     readonly routeThreadRef: ScopedThreadRef;
     readonly latestSnapshot: WorktreeSetupSnapshot | null | undefined;
-  }>({ routeThreadRef, latestSnapshot: null });
+  }>({ routeThreadRef, latestSnapshot: undefined });
   // Compare by id, not object identity: routeThreadRef is recreated on every
   // render, so a reference comparison would treat every render as a route
   // change and loop forever.
