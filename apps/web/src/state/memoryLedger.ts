@@ -4,9 +4,10 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { useCallback } from "react";
+import { msg } from "gt-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
 export const memoryLedgerEnvironment = createEnvironmentMemoryLedgerAtoms(connectionAtomRuntime);
@@ -15,7 +16,7 @@ function message(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
   return error instanceof Error && error.message.trim()
     ? error.message
-    : "Data could not be loaded.";
+    : m(msg("Data could not be loaded."));
 }
 
 export function useMemories(environmentId: EnvironmentId, projectId: ProjectId) {
@@ -25,8 +26,8 @@ export function useMemories(environmentId: EnvironmentId, projectId: ProjectId) 
   return {
     memories: value?.memories ?? [],
     error: result._tag === "Failure" ? message(result.cause) : null,
-    isPending: result.waiting,
-    refresh: useCallback(() => appAtomRegistry.refresh(atom), [atom]),
+    isInitial: AsyncResult.isInitial(result),
+    refresh: () => appAtomRegistry.refresh(atom),
   };
 }
 
@@ -40,7 +41,7 @@ export function useLedger(environmentId: EnvironmentId, projectId: ProjectId, th
   return {
     snapshot: value,
     error: result._tag === "Failure" ? message(result.cause) : null,
-    isPending: result.waiting,
-    refresh: useCallback(() => appAtomRegistry.refresh(atom), [atom]),
+    isInitial: AsyncResult.isInitial(result),
+    refresh: () => appAtomRegistry.refresh(atom),
   };
 }

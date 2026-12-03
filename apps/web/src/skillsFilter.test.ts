@@ -62,7 +62,7 @@ describe("collectSkillRows", () => {
           workspaceSnapshots: [
             {
               cwd: "/project",
-              checkedAt: new Date().toISOString(),
+              checkedAt: "2026-01-01T00:00:00.000Z",
               slashCommands: [],
               skills: [other.skills[0]!],
             },

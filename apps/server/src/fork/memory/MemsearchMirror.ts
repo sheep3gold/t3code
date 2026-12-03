@@ -55,11 +55,13 @@ function config(): { readonly url: string; readonly apiKey: string } | null {
 
 export const isConfigured = (): boolean => config() !== null;
 
-const execute = (request: HttpClientRequest.HttpClientRequest) =>
-  Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient;
-    return yield* HttpClientResponse.filterStatusOk(yield* client.execute(request));
-  }).pipe(Effect.provide(FetchHttpClient.layer));
+const execute = Effect.fn("MemsearchMirror.execute")(
+  (request: HttpClientRequest.HttpClientRequest) =>
+    Effect.gen(function* () {
+      const client = yield* HttpClient.HttpClient;
+      return yield* HttpClientResponse.filterStatusOk(yield* client.execute(request));
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
 
 const authed = (cfg: { readonly apiKey: string }, request: HttpClientRequest.HttpClientRequest) =>
   request.pipe(HttpClientRequest.bearerToken(cfg.apiKey));

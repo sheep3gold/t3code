@@ -10,9 +10,10 @@ import type {
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { useCallback } from "react";
+import { msg } from "gt-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
 export const artifactEnvironment = createEnvironmentArtifactAtoms(connectionAtomRuntime);
@@ -21,18 +22,18 @@ function formatArtifactError(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
-    : "Artifacts could not be loaded.";
+    : m(msg("Artifacts could not be loaded."));
 }
 
 export function useArtifacts(environmentId: EnvironmentId, projectId: ProjectId) {
   const atom = artifactEnvironment.list({ environmentId, input: { projectId } });
   const result = useAtomValue(atom);
   const value = Option.getOrNull(AsyncResult.value(result));
-  const refresh = useCallback(() => appAtomRegistry.refresh(atom), [atom]);
+  const refresh = () => appAtomRegistry.refresh(atom);
   return {
     artifacts: value?.artifacts ?? ([] as ReadonlyArray<EnvironmentArtifactSummary>),
     error: result._tag === "Failure" ? formatArtifactError(result.cause) : null,
-    isPending: result.waiting,
+    isInitial: AsyncResult.isInitial(result),
     refresh,
   };
 }
@@ -55,16 +56,16 @@ export function useArtifact(
   const versionsResult = useAtomValue(versionsAtom);
   const detail = Option.getOrNull(AsyncResult.value(detailResult));
   const versions = Option.getOrNull(AsyncResult.value(versionsResult));
-  const refresh = useCallback(() => {
+  const refresh = () => {
     appAtomRegistry.refresh(detailAtom);
     appAtomRegistry.refresh(versionsAtom);
-  }, [detailAtom, versionsAtom]);
+  };
   const failure = detailResult._tag === "Failure" ? detailResult : versionsResult;
   return {
     detail: detail as EnvironmentArtifactDetail | null,
     versions: (versions?.versions ?? []) as ReadonlyArray<EnvironmentArtifactVersion>,
     error: failure._tag === "Failure" ? formatArtifactError(failure.cause) : null,
-    isPending: detailResult.waiting || versionsResult.waiting,
+    isInitial: AsyncResult.isInitial(detailResult) || AsyncResult.isInitial(versionsResult),
     refresh,
   };
 }

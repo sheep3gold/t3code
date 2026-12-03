@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useRef, useState } from "react";
-import { Gesture } from "react-native-gesture-handler";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Gesture, type GestureTouchEvent } from "react-native-gesture-handler";
 import { useSharedValue } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 
+import { useStableCallback } from "../../lib/useStableCallback";
 import type { useVoiceInputController } from "./useVoiceInputController";
 
 /** Finger travel that arms slide-to-cancel, measured from the press start. */
@@ -34,88 +35,85 @@ export function useHoldToTalk(voice: VoiceInputController, disabled = false) {
   const cancelArmedRef = useRef(false);
   const startYRef = useRef<number | null>(null);
   const gestureY = useSharedValue(0);
-  // The controller object changes every render; reading it through a ref keeps
-  // the gesture identity stable so an in-flight press keeps its callbacks.
-  const voiceRef = useRef(voice);
-  voiceRef.current = voice;
-  const disabledRef = useRef(disabled);
-  disabledRef.current = disabled;
 
-  const clearHold = useCallback(() => {
+  // The gesture is built once so it keeps one identity and an in-flight press
+  // keeps its callbacks; the callbacks reach the controller through effect
+  // events, which always see the latest controller.
+  const resetHold = useStableCallback(() => {
     heldRef.current = false;
     cancelArmedRef.current = false;
     setSawBusy(false);
     setHeld(false);
     setCancelArmed(false);
-  }, []);
-
-  const gesture = useMemo(
-    () =>
-      Gesture.LongPress()
-        .minDuration(HOLD_ACTIVATE_MS)
-        .maxDistance(HOLD_MAX_DRIFT)
-        .runOnJS(true)
-        .onBegin(() => {
-          startYRef.current = null;
-        })
-        .onTouchesMove((event) => {
-          const y = event.allTouches[0]?.y;
-          if (y === undefined) return;
-          if (startYRef.current === null) startYRef.current = y;
-          gestureY.value = y - startYRef.current;
-          const armed = gestureY.value < -CANCEL_SLIDE_DISTANCE;
-          if (armed !== cancelArmedRef.current) {
-            cancelArmedRef.current = armed;
-            setCancelArmed(armed);
-            if (armed) selectionHaptic();
-          }
-        })
-        .onStart(() => {
-          const current = voiceRef.current;
-          if (disabledRef.current || !current.isAvailable || heldRef.current) return;
-          selectionHaptic();
-          heldRef.current = true;
-          cancelArmedRef.current = false;
-          setSawBusy(false);
-          setCancelArmed(false);
-          setHeld(true);
-          current.start();
-        })
-        // Fires on both a clean release and a cancelled press; a no-op unless
-        // the hold already activated.
-        .onFinalize(() => {
-          if (!heldRef.current) return;
-          const current = voiceRef.current;
-          const cancelled = cancelArmedRef.current;
-          clearHold();
-          if (cancelled) {
-            current.cancel();
-          } else if (current.state.phase === "recording") {
-            current.stop();
-          } else {
-            // Released before recording began (or after an error): too short to
-            // transcribe, so drop the attempt instead of wedging in preparing.
-            current.cancel();
-          }
-        }),
-    [clearHold, gestureY],
+  });
+  const start = useEffectEvent(() => {
+    if (disabled || !voice.isAvailable || heldRef.current) return;
+    selectionHaptic();
+    heldRef.current = true;
+    cancelArmedRef.current = false;
+    setSawBusy(false);
+    setCancelArmed(false);
+    setHeld(true);
+    voice.start();
+  });
+  const finish = useEffectEvent(() => {
+    if (!heldRef.current) return;
+    const cancelled = cancelArmedRef.current;
+    resetHold();
+    if (cancelled) {
+      voice.cancel();
+    } else if (voice.state.phase === "recording") {
+      voice.stop();
+    } else {
+      // Released before recording began (or after an error): too short to
+      // transcribe, so drop the attempt instead of wedging in preparing.
+      voice.cancel();
+    }
+  });
+  const begin = useEffectEvent(() => {
+    startYRef.current = null;
+  });
+  const track = useEffectEvent((event: GestureTouchEvent) => {
+    const y = event.allTouches[0]?.y;
+    if (y === undefined) return;
+    if (startYRef.current === null) startYRef.current = y;
+    gestureY.value = y - startYRef.current;
+    const armed = gestureY.value < -CANCEL_SLIDE_DISTANCE;
+    if (armed !== cancelArmedRef.current) {
+      cancelArmedRef.current = armed;
+      setCancelArmed(armed);
+      if (armed) selectionHaptic();
+    }
+  });
+  const [gesture] = useState(() =>
+    Gesture.LongPress()
+      .minDuration(HOLD_ACTIVATE_MS)
+      .maxDistance(HOLD_MAX_DRIFT)
+      .runOnJS(true)
+      .onBegin(() => begin())
+      .onTouchesMove((event) => track(event))
+      .onStart(() => start())
+      // Fires on both a clean release and a cancelled press; finish() is a
+      // no-op unless the hold already activated.
+      .onFinalize(() => finish()),
   );
 
   // A stale hold (backgrounding, interruption, owner switch) must not leave
-  // the overlay up with no finger to release it.
+  // the overlay up with no finger to release it: the voice session ends
+  // underneath the hold, and no gesture callback will follow to clear it.
   const phase = voice.state.phase;
   const busy = phase === "preparing" || phase === "recording" || phase === "transcribing";
   if (held && busy && !sawBusy) setSawBusy(true);
-  const showOverlay = held && busy;
-  if (held && !busy && (sawBusy || phase === "error")) {
-    clearHold();
-  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends a hold whose voice session ended underneath it (backgrounding, interruption); no gesture callback will come to release it
+  useEffect(() => {
+    if (held && !busy && (sawBusy || phase === "error")) resetHold();
+  }, [busy, held, phase, resetHold, sawBusy]);
 
   return {
     gesture,
     held,
     cancelArmed,
-    showOverlay,
+    showOverlay: held && busy,
     gestureY,
     slideDistance: CANCEL_SLIDE_DISTANCE,
   };

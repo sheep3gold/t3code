@@ -9,12 +9,9 @@ import { forkParked } from "../../serverActivation.ts";
 
 /**
  * Keeps the local memory cache in step with memory-api, which owns memories.
- *
- * - pull (every 5 minutes): apply remote changes since the last cursor. This is how the
- *   nightly consolidation's merges, invalidations and new records reach T3; invalidated
- *   records are deleted from the cache so they stop being injected.
- * - backfill (at start, then hourly): push local memories memory-api has never seen —
- *   writes made while it was unreachable would otherwise stay local forever.
+ * Pull (every 5 minutes) applies remote changes since the cursor and deletes invalidated
+ * records from the cache. Backfill (at start, then hourly) pushes memories memory-api has
+ * never seen, so writes made while it was unreachable do not stay local forever.
  */
 const PULL_INTERVAL = "5 minutes";
 const BACKFILL_EVERY_PULLS = 12;

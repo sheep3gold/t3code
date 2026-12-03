@@ -84,15 +84,16 @@ const fetchLedger = Effect.fn("fetchEnvironmentLedger")(function* (
 export function createEnvironmentMemoryLedgerAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
 ) {
+  const prepareContext = Effect.fn("EnvironmentMemoryLedgerAtoms.prepareContext")(function* () {
+    const supervisor = yield* EnvironmentSupervisor;
+    const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+    if (Option.isNone(prepared)) return yield* Effect.never;
+    const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
+    const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
+    return { prepared: prepared.value, signer, remoteAuthorization };
+  });
   const withContext = <A, E2, R2>(run: (context: RequestContext) => Effect.Effect<A, E2, R2>) =>
-    Effect.gen(function* () {
-      const supervisor = yield* EnvironmentSupervisor;
-      const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-      if (Option.isNone(prepared)) return yield* Effect.never;
-      const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-      const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-      return yield* run({ prepared: prepared.value, signer, remoteAuthorization });
-    });
+    Effect.flatMap(prepareContext(), run);
   const memories = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:memories:list",
     staleTimeMs: 10_000,

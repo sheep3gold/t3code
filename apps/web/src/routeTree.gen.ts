@@ -9,7 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as WorkflowsRouteImport } from './routes/workflows'
+import { Route as WorkflowAdminRouteImport } from './routes/workflow-admin'
 import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as SchedulesRouteImport } from './routes/schedules'
 import { Route as PairRouteImport } from './routes/pair'
@@ -61,9 +61,9 @@ import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draf
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
 
-const WorkflowsRoute = WorkflowsRouteImport.update({
-  id: '/workflows',
-  path: '/workflows',
+const WorkflowAdminRoute = WorkflowAdminRouteImport.update({
+  id: '/workflow-admin',
+  path: '/workflow-admin',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WelcomeRoute = WelcomeRouteImport.update({
@@ -336,7 +336,7 @@ export interface FileRoutesByFullPath {
   '/pair': typeof PairRoute
   '/schedules': typeof SchedulesRoute
   '/welcome': typeof WelcomeRoute
-  '/workflows': typeof WorkflowsRoute
+  '/workflow-admin': typeof WorkflowAdminRoute
   '/issues': typeof ChatIssuesRoute
   '/new': typeof ChatNewRoute
   '/pull-requests': typeof ChatPullRequestsRoute
@@ -387,7 +387,7 @@ export interface FileRoutesByTo {
   '/pair': typeof PairRoute
   '/schedules': typeof SchedulesRoute
   '/welcome': typeof WelcomeRoute
-  '/workflows': typeof WorkflowsRoute
+  '/workflow-admin': typeof WorkflowAdminRoute
   '/issues': typeof ChatIssuesRoute
   '/new': typeof ChatNewRoute
   '/pull-requests': typeof ChatPullRequestsRoute
@@ -441,7 +441,7 @@ export interface FileRoutesById {
   '/pair': typeof PairRoute
   '/schedules': typeof SchedulesRoute
   '/welcome': typeof WelcomeRoute
-  '/workflows': typeof WorkflowsRoute
+  '/workflow-admin': typeof WorkflowAdminRoute
   '/_chat/issues': typeof ChatIssuesRoute
   '/_chat/new': typeof ChatNewRoute
   '/_chat/pull-requests': typeof ChatPullRequestsRoute
@@ -496,7 +496,7 @@ export interface FileRouteTypes {
     | '/pair'
     | '/schedules'
     | '/welcome'
-    | '/workflows'
+    | '/workflow-admin'
     | '/issues'
     | '/new'
     | '/pull-requests'
@@ -547,7 +547,7 @@ export interface FileRouteTypes {
     | '/pair'
     | '/schedules'
     | '/welcome'
-    | '/workflows'
+    | '/workflow-admin'
     | '/issues'
     | '/new'
     | '/pull-requests'
@@ -600,7 +600,7 @@ export interface FileRouteTypes {
     | '/pair'
     | '/schedules'
     | '/welcome'
-    | '/workflows'
+    | '/workflow-admin'
     | '/_chat/issues'
     | '/_chat/new'
     | '/_chat/pull-requests'
@@ -654,18 +654,18 @@ export interface RootRouteChildren {
   PairRoute: typeof PairRoute
   SchedulesRoute: typeof SchedulesRoute
   WelcomeRoute: typeof WelcomeRoute
-  WorkflowsRoute: typeof WorkflowsRoute
+  WorkflowAdminRoute: typeof WorkflowAdminRoute
   ProjectsProjectKeyRoute: typeof ProjectsProjectKeyRoute
   ThreadsEnvironmentIdThreadIdRoute: typeof ThreadsEnvironmentIdThreadIdRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/workflows': {
-      id: '/workflows'
-      path: '/workflows'
-      fullPath: '/workflows'
-      preLoaderRoute: typeof WorkflowsRouteImport
+    '/workflow-admin': {
+      id: '/workflow-admin'
+      path: '/workflow-admin'
+      fullPath: '/workflow-admin'
+      preLoaderRoute: typeof WorkflowAdminRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/welcome': {
@@ -1127,7 +1127,7 @@ const rootRouteChildren: RootRouteChildren = {
   PairRoute: PairRoute,
   SchedulesRoute: SchedulesRoute,
   WelcomeRoute: WelcomeRoute,
-  WorkflowsRoute: WorkflowsRoute,
+  WorkflowAdminRoute: WorkflowAdminRoute,
   ProjectsProjectKeyRoute: ProjectsProjectKeyRoute,
   ThreadsEnvironmentIdThreadIdRoute: ThreadsEnvironmentIdThreadIdRoute,
 }

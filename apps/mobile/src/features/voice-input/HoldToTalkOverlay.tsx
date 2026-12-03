@@ -1,3 +1,4 @@
+import { T } from "gt-react-native";
 import { memo } from "react";
 import { Text as SystemText, View } from "react-native";
 import Animated, {
@@ -6,7 +7,6 @@ import Animated, {
   FadeOut,
   ReduceMotion,
   useAnimatedStyle,
-  useSharedValue,
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
@@ -62,7 +62,7 @@ export const HoldToTalkOverlay = memo(function HoldToTalkOverlay(props: {
         <View className="h-8 items-center justify-center" style={{ minWidth: 180 }}>
           {props.cancelArmed ? (
             <Text className="text-sm font-t3-semibold text-danger-foreground">
-              Release to cancel
+              <T>Release to cancel</T>
             </Text>
           ) : (
             <View className="flex-row items-center gap-3">
@@ -95,7 +95,9 @@ export const HoldToTalkOverlay = memo(function HoldToTalkOverlay(props: {
                 type="monochrome"
               />
             </Animated.View>
-            <Text className="text-xs text-foreground-muted">Slide up to cancel</Text>
+            <Text className="text-xs text-foreground-muted">
+              <T>Slide up to cancel</T>
+            </Text>
           </View>
         )}
       </Animated.View>

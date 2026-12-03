@@ -3,11 +3,10 @@ import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 /**
- * Chat translation proxy contract. `POST /api/translate` forwards natural-language
- * message text to an OpenAI-compatible upstream and returns the Chinese
- * translation. The route authenticates inside its handler (bearer, DPoP, cookie,
- * and the desktop shell's `wsTicket` query parameter all work), so it is
- * declared without the shared auth middleware and carries its own error union.
+ * Chat translation proxy contract: `POST /api/translate` forwards message text to an
+ * OpenAI-compatible upstream and returns the Chinese translation. The route authenticates
+ * inside its handler (bearer, DPoP, cookie, desktop `wsTicket`), so it is declared without
+ * the shared auth middleware and carries its own error union.
  */
 export const EnvironmentTranslatePayload = Schema.Struct({
   texts: Schema.Array(Schema.String),

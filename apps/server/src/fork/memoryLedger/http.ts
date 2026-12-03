@@ -1,11 +1,7 @@
 /**
- * `memoryLedger` HTTP group on the upstream base.
- *
- * The fork's web memory page edits saved memories and per-thread work ledgers
- * over these endpoints rather than the RPC socket, because the payloads are
- * user-editable documents rather than orchestration commands. The contracts
- * group is registered on `EnvironmentHttpApi`; thread validation moves from
- * the V1 projection snapshot query to the V2 projection store.
+ * `memoryLedger` HTTP group on the upstream base: the fork's web memory page edits
+ * saved memories and per-thread work ledgers here rather than over the RPC socket,
+ * because the payloads are user-editable documents, not orchestration commands.
  *
  * @module fork/memoryLedger/http
  */

@@ -43,6 +43,7 @@ export function useThreadTranslation(environmentId: EnvironmentId): MessageTrans
   const [cache, setCache] = useState<ReadonlyMap<string, CacheEntry>>(new Map());
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
   const cacheRef = useRef(cache);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps cacheRef (read inside translateMessage so the callback's identity stays stable) in step with the cache state
   useEffect(() => {
     cacheRef.current = cache;
   }, [cache]);

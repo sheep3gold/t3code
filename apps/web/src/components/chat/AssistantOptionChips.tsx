@@ -1,16 +1,10 @@
 /**
- * `[OPTIONS: a | b | c]` 的候选渲染。
- *
- * 渲染位置与 KiroCrew 一致：**贴在输入框上方**，而不是留在消息气泡里。候选是
- * 「接下来要发什么」，它属于输入区而不属于历史记录；跟着消息滚走就点不到了。
- *
- * 交互：
- *   * 点 chip 本体      → 追加到输入框；**再点同一个 → 撤销追加**（可切换）
- *   * 点 chip 右侧箭头  → 只发送这一条，不动输入框里已有的草稿
- *
- * 选中态直接从输入框内容推导，不另存一份 state。这样用户手动删掉那段文字，
- * chip 会自动回到未选中——两份真相同步不了的问题从根上不存在。
+ * `[OPTIONS: a | b | c]` 的候选渲染，位置与 KiroCrew 一致：贴在输入框上方而不是留在消息气泡里
+ * （候选是「接下来要发什么」，属于输入区而非历史记录）。点 chip 本体追加到输入框、再点同一个撤销；
+ * 点右侧箭头只发送这一条，不动已有草稿。
+ * 选中态直接从输入框内容推导，不另存 state：用户手动删掉那段文字，chip 自动回到未选中。
  */
+import { T, useGT } from "gt-react";
 import { ArrowUpIcon } from "lucide-react";
 
 import { isOptionSelected } from "@t3tools/client-runtime/assistantOptions";
@@ -34,6 +28,7 @@ export function AssistantOptionChips({
   onSend,
   disabled = false,
 }: AssistantOptionChipsProps) {
+  const gt = useGT();
   return (
     <div className="flex flex-wrap gap-1.5 px-1 pb-1.5" data-testid="assistant-option-chips">
       {options.map((label) => {
@@ -58,7 +53,7 @@ export function AssistantOptionChips({
             type="button"
             disabled={disabled}
             onClick={() => onSend(label)}
-            aria-label={`只发送这一条：${label}`}
+            aria-label={gt`Send only this one: ${{ label }}`}
             className={[
               "flex items-center border-l px-1.5",
               selected ? "border-primary/60" : "border-border",
@@ -81,11 +76,15 @@ export function AssistantOptionChips({
           >
             <Tooltip>
               <TooltipTrigger render={toggleButton} />
-              <TooltipPopup side="top">{selected ? "点一下撤销" : "加入输入框"}</TooltipPopup>
+              <TooltipPopup side="top">
+                {selected ? gt`Click to undo` : gt`Add to composer`}
+              </TooltipPopup>
             </Tooltip>
             <Tooltip>
               <TooltipTrigger render={sendButton} />
-              <TooltipPopup side="top">只发送这一条</TooltipPopup>
+              <TooltipPopup side="top">
+                <T>Send only this one</T>
+              </TooltipPopup>
             </Tooltip>
           </div>
         );

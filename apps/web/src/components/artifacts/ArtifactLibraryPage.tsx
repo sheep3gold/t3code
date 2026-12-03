@@ -10,6 +10,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   BracesIcon,
@@ -22,9 +23,10 @@ import {
   RotateCcwIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
 import { isElectron } from "../../env";
+import { m } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { useEnvironments } from "../../state/environments";
 import { useProjects } from "../../state/entities";
@@ -69,11 +71,11 @@ import { Textarea } from "../ui/textarea";
 const ARTIFACT_KINDS = ["all", "text", "markdown", "json", "html", "svg"] as const;
 
 const KIND_LABEL: Record<EnvironmentArtifactKind, string> = {
-  text: "Text",
-  markdown: "Markdown",
-  json: "JSON",
-  html: "HTML",
-  svg: "SVG",
+  text: msg("Text"),
+  markdown: msg("Markdown"),
+  json: msg("JSON"),
+  html: msg("HTML"),
+  svg: msg("SVG"),
 };
 
 function ArtifactKindIcon({ kind }: { readonly kind: EnvironmentArtifactKind }) {
@@ -105,7 +107,7 @@ function formatDate(value: string): string {
 function artifactMutationError(error: unknown): string {
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
-    : "The artifact operation failed.";
+    : m(msg("The artifact operation failed."));
 }
 
 function ProjectPicker({
@@ -117,6 +119,7 @@ function ProjectPicker({
   readonly value: string;
   readonly onChange: (key: string) => void;
 }) {
+  const gt = useGT();
   const environments = useEnvironments().environments;
   const environmentLabels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label]),
@@ -125,15 +128,15 @@ function ProjectPicker({
   return (
     <Select value={value} onValueChange={(next) => next && onChange(next)}>
       <SelectTrigger
-        aria-label="Artifact project"
+        aria-label={gt`Artifact project`}
         size="compact"
         variant="ghost"
         className="w-auto min-w-0"
       >
         <SelectValue>
           {selected
-            ? `${selected.title} · ${environmentLabels.get(selected.environmentId) ?? "Environment"}`
-            : "Choose project"}
+            ? `${selected.title} · ${environmentLabels.get(selected.environmentId) ?? gt`Environment`}`
+            : gt`Choose project`}
         </SelectValue>
       </SelectTrigger>
       <SelectPopup align="start" alignItemWithTrigger={false}>
@@ -144,7 +147,7 @@ function ProjectPicker({
               <span className="flex min-w-0 flex-col">
                 <span className="truncate">{project.title}</span>
                 <span className="truncate text-xs text-muted-foreground">
-                  {environmentLabels.get(project.environmentId) ?? "Environment"}
+                  {environmentLabels.get(project.environmentId) ?? gt`Environment`}
                 </span>
               </span>
             </SelectItem>
@@ -156,8 +159,9 @@ function ProjectPicker({
 }
 
 function LibrarySkeleton() {
+  const gt = useGT();
   return (
-    <div className="flex flex-col gap-2 p-3" aria-label="Loading artifacts">
+    <div className="flex flex-col gap-2 p-3" aria-label={gt`Loading artifacts`}>
       {Array.from({ length: 6 }, (_, index) => (
         <div key={index} className="flex items-center gap-3 rounded-lg p-3">
           <Skeleton className="size-8 shrink-0" shape="card" />
@@ -180,24 +184,31 @@ function ArtifactList({
   readonly selectedSlug: string | null;
   readonly onSelect: (slug: string) => void;
 }) {
-  const { artifacts, error, isPending, refresh } = useArtifacts(project.environmentId, project.id);
+  const gt = useGT();
+  const m = useMessages();
+  const { artifacts, error, isInitial, refresh } = useArtifacts(project.environmentId, project.id);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<ArtifactKindFilter>("all");
-  const filtered = useMemo(() => filterArtifacts(artifacts, query, kind), [artifacts, kind, query]);
+  const filtered = filterArtifacts(artifacts, query, kind);
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted/16 md:max-w-80 md:border-r md:border-border/70 lg:max-w-96">
       <div className="flex shrink-0 flex-col gap-2 border-b border-border/70 p-3">
         <div className="flex items-center gap-2">
           <Input
-            aria-label="Search artifacts"
+            aria-label={gt`Search artifacts`}
             onChange={(event) => setQuery(event.currentTarget.value)}
-            placeholder="Search artifacts"
+            placeholder={gt`Search artifacts`}
             size="compact"
             type="search"
             value={query}
           />
-          <Button aria-label="Refresh artifacts" onClick={refresh} size="icon-sm" variant="ghost">
+          <Button
+            aria-label={gt`Refresh artifacts`}
+            onClick={refresh}
+            size="icon-sm"
+            variant="ghost"
+          >
             <RefreshCwIcon />
           </Button>
         </div>
@@ -205,13 +216,13 @@ function ArtifactList({
           value={kind}
           onValueChange={(value) => value && setKind(value as ArtifactKindFilter)}
         >
-          <SelectTrigger aria-label="Filter artifact type" size="compact">
-            <SelectValue>{kind === "all" ? "All types" : KIND_LABEL[kind]}</SelectValue>
+          <SelectTrigger aria-label={gt`Filter artifact type`} size="compact">
+            <SelectValue>{kind === "all" ? gt`All types` : m(KIND_LABEL[kind])}</SelectValue>
           </SelectTrigger>
           <SelectPopup>
             {ARTIFACT_KINDS.map((value) => (
               <SelectItem key={value} value={value}>
-                {value === "all" ? "All types" : KIND_LABEL[value]}
+                {value === "all" ? gt`All types` : m(KIND_LABEL[value])}
               </SelectItem>
             ))}
           </SelectPopup>
@@ -219,16 +230,18 @@ function ArtifactList({
       </div>
 
       <ScrollArea className="min-h-0 flex-1" radius="none">
-        {isPending && artifacts.length === 0 ? (
+        {isInitial ? (
           <LibrarySkeleton />
         ) : error ? (
           <Empty size="compact">
             <EmptyHeader>
-              <EmptyTitle>Artifacts unavailable</EmptyTitle>
+              <EmptyTitle>
+                <T>Artifacts unavailable</T>
+              </EmptyTitle>
               <EmptyDescription>{error}</EmptyDescription>
             </EmptyHeader>
             <Button onClick={refresh} size="sm" variant="outline">
-              Try again
+              <T>Try again</T>
             </Button>
           </Empty>
         ) : filtered.length === 0 ? (
@@ -237,21 +250,23 @@ function ArtifactList({
               <LibraryBigIcon />
             </EmptyMedia>
             <EmptyHeader>
-              <EmptyTitle>{artifacts.length === 0 ? "No artifacts yet" : "No matches"}</EmptyTitle>
+              <EmptyTitle>
+                {artifacts.length === 0 ? gt`No artifacts yet` : gt`No matches`}
+              </EmptyTitle>
               <EmptyDescription>
                 {artifacts.length === 0
-                  ? "Artifacts saved by agents for this project will appear here."
-                  : "Try another search or artifact type."}
+                  ? gt`Artifacts saved by agents for this project will appear here.`
+                  : gt`Try another search or artifact type.`}
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (
-          <div className="flex flex-col gap-1 p-2" role="listbox" aria-label="Artifacts">
+          <div className="flex flex-col gap-1 p-2" role="listbox" aria-label={gt`Artifacts`}>
             {filtered.map((artifact) => (
               <button
                 aria-selected={artifact.slug === selectedSlug}
                 className={cn(
-                  "flex min-w-0 cursor-pointer items-start gap-3 rounded-lg px-3 py-2.5 text-left outline-none ring-ring transition-colors hover:bg-accent focus-visible:ring-2",
+                  "flex min-w-0 cursor-pointer items-start gap-3 rounded-lg px-3 py-2.5 text-left outline-none ring-ring transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset",
                   artifact.slug === selectedSlug && "bg-accent text-accent-foreground",
                 )}
                 key={artifact.slug}
@@ -265,7 +280,7 @@ function ArtifactList({
                 <span className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="truncate text-sm font-medium">{artifact.name}</span>
                   <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                    <span>{KIND_LABEL[artifact.kind]}</span>
+                    <span>{m(KIND_LABEL[artifact.kind])}</span>
                     <span aria-hidden>·</span>
                     <span>v{artifact.currentVersion}</span>
                     <span aria-hidden>·</span>
@@ -306,10 +321,11 @@ function VersionTimeline({
   readonly onSelect: (version: number | undefined) => void;
   readonly onRevert: (version: number) => void;
 }) {
+  const gt = useGT();
   return (
     <section aria-labelledby="artifact-versions-heading" className="flex min-w-0 flex-col gap-3">
       <h2 className="text-sm font-semibold" id="artifact-versions-heading">
-        Versions
+        <T>Versions</T>
       </h2>
       <ol className="m-0 flex list-none flex-col p-0">
         {versions.map((version, index) => {
@@ -328,7 +344,7 @@ function VersionTimeline({
                 )}
               />
               <button
-                className="flex min-w-0 flex-1 cursor-pointer flex-col items-start rounded-md px-2 py-1 text-left outline-none ring-ring hover:bg-accent focus-visible:ring-2"
+                className="flex min-w-0 flex-1 cursor-pointer flex-col items-start rounded-md px-2 py-1 text-left outline-none ring-ring hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
                 onClick={() => onSelect(isCurrent ? undefined : version.version)}
                 type="button"
               >
@@ -336,18 +352,18 @@ function VersionTimeline({
                   v{version.version}
                   {isCurrent ? (
                     <Badge size="sm" variant="secondary">
-                      Current
+                      <T>Current</T>
                     </Badge>
                   ) : null}
                 </span>
                 <span className="mt-0.5 text-xs text-muted-foreground">{version.reason}</span>
-                <span className="mt-1 text-[11px] text-muted-foreground">
+                <span className="mt-1 text-2xs text-muted-foreground">
                   {formatDate(version.createdAt)}
                 </span>
               </button>
               {!isCurrent ? (
                 <Button
-                  aria-label={`Revert to version ${version.version}`}
+                  aria-label={gt`Revert to version ${{ version: version.version }}`}
                   disabled={busy}
                   onClick={() => onRevert(version.version)}
                   size="icon-sm"
@@ -377,8 +393,10 @@ function ArtifactInspector({
   readonly onChanged: () => void;
   readonly onDeleted: () => void;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const [version, setVersion] = useState<number | undefined>();
-  const { detail, versions, error, isPending, refresh } = useArtifact(
+  const { detail, versions, error, isInitial, refresh } = useArtifact(
     project.environmentId,
     project.id,
     summary.slug,
@@ -471,13 +489,18 @@ function ArtifactInspector({
     <>
       <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <div className="flex shrink-0 items-center gap-2 border-b border-border/70 px-4 py-3 md:hidden">
-          <Button aria-label="Back to artifacts" onClick={onBack} size="icon-sm" variant="ghost">
+          <Button
+            aria-label={gt`Back to artifacts`}
+            onClick={onBack}
+            size="icon-sm"
+            variant="ghost"
+          >
             <ArrowLeftIcon />
           </Button>
           <span className="truncate text-sm font-medium">{summary.name}</span>
         </div>
         <ScrollArea className="min-h-0 flex-1" radius="none" scrollbarGutter>
-          {isPending && detail === null ? (
+          {isInitial ? (
             <div className="flex flex-col gap-4 p-5 lg:p-7">
               <Skeleton className="h-7 w-1/3" />
               <Skeleton className="h-4 w-2/3" />
@@ -486,11 +509,13 @@ function ArtifactInspector({
           ) : error || detail === null ? (
             <Empty size="hero">
               <EmptyHeader>
-                <EmptyTitle>Artifact unavailable</EmptyTitle>
-                <EmptyDescription>{error ?? "This artifact no longer exists."}</EmptyDescription>
+                <EmptyTitle>
+                  <T>Artifact unavailable</T>
+                </EmptyTitle>
+                <EmptyDescription>{error ?? gt`This artifact no longer exists.`}</EmptyDescription>
               </EmptyHeader>
               <Button onClick={refresh} variant="outline">
-                Try again
+                <T>Try again</T>
               </Button>
             </Empty>
           ) : (
@@ -501,12 +526,12 @@ function ArtifactInspector({
                     <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight">
                       {detail.name}
                     </h1>
-                    <Badge variant="outline">{KIND_LABEL[detail.kind]}</Badge>
+                    <Badge variant="outline">{m(KIND_LABEL[detail.kind])}</Badge>
                     <Badge variant="secondary">v{detail.version}</Badge>
                     {detail.version === detail.currentVersion ? (
                       <span className="ml-auto flex items-center gap-1">
                         <Button
-                          aria-label="Edit artifact"
+                          aria-label={gt`Edit artifact`}
                           disabled={busy}
                           onClick={openEditor}
                           size="icon-sm"
@@ -515,7 +540,7 @@ function ArtifactInspector({
                           <PencilIcon />
                         </Button>
                         <Button
-                          aria-label="Delete artifact"
+                          aria-label={gt`Delete artifact`}
                           disabled={busy}
                           onClick={() => setDeleteOpen(true)}
                           size="icon-sm"
@@ -537,7 +562,10 @@ function ArtifactInspector({
                     ))}
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Saved {formatDate(detail.versionCreatedAt)} · {detail.versionReason}
+                    <T>
+                      Saved <Var>{formatDate(detail.versionCreatedAt)}</Var> ·{" "}
+                      <Var>{detail.versionReason}</Var>
+                    </T>
                   </p>
                 </header>
                 <section
@@ -546,10 +574,12 @@ function ArtifactInspector({
                 >
                   <div className="flex items-center justify-between gap-3">
                     <h2 className="text-sm font-semibold" id="artifact-content-heading">
-                      Content
+                      <T>Content</T>
                     </h2>
                     {detail.version !== detail.currentVersion ? (
-                      <span className="text-xs text-muted-foreground">Viewing history</span>
+                      <span className="text-xs text-muted-foreground">
+                        <T>Viewing history</T>
+                      </span>
                     ) : null}
                   </div>
                   <ContentPreview artifact={detail} />
@@ -570,14 +600,16 @@ function ArtifactInspector({
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
         <DialogPopup className="max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Edit artifact</DialogTitle>
+            <DialogTitle>
+              <T>Edit artifact</T>
+            </DialogTitle>
             <DialogDescription>
-              Changing content creates a new immutable version. Metadata-only changes do not.
+              <T>Changing content creates a new immutable version. Metadata-only changes do not.</T>
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <label className="flex flex-col gap-1.5 text-sm font-medium">
-              Name
+              <T>Name</T>
               <Input
                 maxLength={120}
                 value={draftName}
@@ -585,22 +617,22 @@ function ArtifactInspector({
               />
             </label>
             <label className="flex flex-col gap-1.5 text-sm font-medium">
-              Description
+              <T>Description</T>
               <Input
                 value={draftDescription}
                 onChange={(event) => setDraftDescription(event.currentTarget.value)}
               />
             </label>
             <label className="flex flex-col gap-1.5 text-sm font-medium">
-              Tags
+              <T>Tags</T>
               <Input
                 value={draftTags}
                 onChange={(event) => setDraftTags(event.currentTarget.value)}
-                placeholder="release, docs"
+                placeholder={gt`release, docs`}
               />
             </label>
             <label className="flex flex-col gap-1.5 text-sm font-medium">
-              Content
+              <T>Content</T>
               <Textarea
                 maxLength={200_000}
                 value={draftContent}
@@ -613,10 +645,10 @@ function ArtifactInspector({
           </DialogPanel>
           <DialogFooter>
             <DialogClose disabled={busy} render={<Button variant="outline" />}>
-              Cancel
+              <T>Cancel</T>
             </DialogClose>
             <Button disabled={busy || !draftName.trim()} onClick={() => void save()}>
-              {busy ? "Saving…" : "Save changes"}
+              {busy ? gt`Saving…` : gt`Save changes`}
             </Button>
           </DialogFooter>
         </DialogPopup>
@@ -624,18 +656,22 @@ function ArtifactInspector({
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete this artifact?</AlertDialogTitle>
+            <AlertDialogTitle>
+              <T>Delete this artifact?</T>
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              This permanently deletes “{summary.name}” and every stored version. This cannot be
-              undone.
+              <T>
+                This permanently deletes “<Var>{summary.name}</Var>” and every stored version. This
+                cannot be undone.
+              </T>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogClose disabled={busy} render={<Button variant="outline" />}>
-              Keep artifact
+              <T>Keep artifact</T>
             </AlertDialogClose>
             <Button disabled={busy} onClick={() => void remove()} variant="destructive">
-              {busy ? "Deleting…" : "Delete artifact"}
+              {busy ? gt`Deleting…` : gt`Delete artifact`}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -692,9 +728,11 @@ function ProjectLibrary({ project }: { readonly project: EnvironmentProject }) {
               <LibraryBigIcon />
             </EmptyMedia>
             <EmptyHeader>
-              <EmptyTitle>Select an artifact</EmptyTitle>
+              <EmptyTitle>
+                <T>Select an artifact</T>
+              </EmptyTitle>
               <EmptyDescription>
-                Choose an artifact to inspect its content and version history.
+                <T>Choose an artifact to inspect its content and version history.</T>
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -705,6 +743,7 @@ function ProjectLibrary({ project }: { readonly project: EnvironmentProject }) {
 }
 
 export function ArtifactLibraryPage() {
+  const gt = useGT();
   const projects = useProjects();
   const [requestedProjectKey, setRequestedProjectKey] = useState<string | null>(null);
   const selectedProject =
@@ -717,9 +756,11 @@ export function ArtifactLibraryPage() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
         <WorkspacePageHeader electron={isElectron} className="h-auto">
           <div className="flex w-full min-w-0 items-center py-2">
-            <WorkspaceBreadcrumb ariaLabel="Artifact library breadcrumb">
+            <WorkspaceBreadcrumb ariaLabel={gt`Artifact library breadcrumb`}>
               <WorkspaceBreadcrumbItem>
-                <h1>Artifacts</h1>
+                <h1>
+                  <T>Artifacts</T>
+                </h1>
               </WorkspaceBreadcrumbItem>
               {selectedProject ? (
                 <>
@@ -748,9 +789,11 @@ export function ArtifactLibraryPage() {
                 <LibraryBigIcon />
               </EmptyMedia>
               <EmptyHeader>
-                <EmptyTitle>No projects available</EmptyTitle>
+                <EmptyTitle>
+                  <T>No projects available</T>
+                </EmptyTitle>
                 <EmptyDescription>
-                  Connect an environment and add a project to browse saved artifacts.
+                  <T>Connect an environment and add a project to browse saved artifacts.</T>
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>

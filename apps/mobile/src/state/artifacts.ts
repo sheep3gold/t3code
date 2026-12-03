@@ -10,30 +10,33 @@ import type {
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
+import { msg, useMessages } from "gt-react-native";
 import { useCallback } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { m, type MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "./atom-registry";
 
 const artifactEnvironment = createEnvironmentArtifactAtoms(connectionAtomRuntime);
 
-function formatError(cause: Cause.Cause<unknown>): string {
+function formatError(cause: Cause.Cause<unknown>, resolve: MessageResolver = m): string {
   const error = Cause.squash(cause);
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
-    : "Artifacts could not be loaded.";
+    : resolve(msg("Artifacts could not be loaded."));
 }
 
 export function useArtifacts(environmentId: EnvironmentId, projectId: ProjectId) {
   const atom = artifactEnvironment.list({ environmentId, input: { projectId } });
   const result = useAtomValue(atom);
+  const resolve = useMessages();
   const value = Option.getOrNull(AsyncResult.value(result)) as {
     readonly artifacts: ReadonlyArray<EnvironmentArtifactSummary>;
   } | null;
   return {
     artifacts: value?.artifacts ?? [],
-    error: result._tag === "Failure" ? formatError(result.cause) : null,
-    isPending: result.waiting,
+    error: result._tag === "Failure" ? formatError(result.cause, resolve) : null,
+    isInitial: AsyncResult.isInitial(result),
     refresh: useCallback(() => appAtomRegistry.refresh(atom), [atom]),
   };
 }
@@ -54,6 +57,7 @@ export function useArtifact(
   });
   const detailResult = useAtomValue(detailAtom);
   const versionsResult = useAtomValue(versionsAtom);
+  const resolve = useMessages();
   const detail = Option.getOrNull(
     AsyncResult.value(detailResult),
   ) as EnvironmentArtifactDetail | null;
@@ -65,10 +69,10 @@ export function useArtifact(
     versions: versions?.versions ?? [],
     error:
       detailResult._tag === "Failure"
-        ? formatError(detailResult.cause)
+        ? formatError(detailResult.cause, resolve)
         : versionsResult._tag === "Failure"
-          ? formatError(versionsResult.cause)
+          ? formatError(versionsResult.cause, resolve)
           : null,
-    isPending: detailResult.waiting || versionsResult.waiting,
+    isInitial: AsyncResult.isInitial(detailResult) || AsyncResult.isInitial(versionsResult),
   };
 }

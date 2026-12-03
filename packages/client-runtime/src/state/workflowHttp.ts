@@ -173,15 +173,16 @@ export type FetchEnvironmentWorkflowError = RemoteEnvironmentRequestError;
 export function createEnvironmentWorkflowAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
 ) {
+  const prepareConnection = Effect.fn("EnvironmentWorkflowAtoms.prepareConnection")(function* () {
+    const supervisor = yield* EnvironmentSupervisor;
+    const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+    if (Option.isNone(prepared)) return yield* Effect.never;
+    return prepared.value;
+  });
+
   const withPreparedConnection = <A, E2, R2>(
     request: (prepared: PreparedConnection) => Effect.Effect<A, E2, R2>,
-  ) =>
-    Effect.gen(function* () {
-      const supervisor = yield* EnvironmentSupervisor;
-      const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-      if (Option.isNone(prepared)) return yield* Effect.never;
-      return yield* request(prepared.value);
-    });
+  ) => Effect.flatMap(prepareConnection(), request);
 
   const withRequestContext = <A, E2, R2>(
     request: (context: WorkflowRequestContext) => Effect.Effect<A, E2, R2>,

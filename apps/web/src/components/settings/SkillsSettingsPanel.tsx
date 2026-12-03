@@ -5,12 +5,14 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Cause, Option } from "effect";
+import { msg, T, useGT, Var } from "gt-react";
 import { ChevronRightIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { collectSkillRows, filterSkillRows, type SkillRow } from "../../skillsFilter";
+import { m } from "../../i18n/messages";
 import { toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -46,6 +48,7 @@ export function SkillsSettingsPanel({ environmentId }: { readonly environmentId:
   const skillDelete = useAtomCommand(serverEnvironment.skillDelete, { reportFailure: false });
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+  const gt = useGT();
 
   const [query, setQuery] = useState("");
   const [selectedClaudeInstanceId, setSelectedClaudeInstanceId] =
@@ -113,18 +116,18 @@ export function SkillsSettingsPanel({ environmentId }: { readonly environmentId:
       const failure = Option.getOrNull(Cause.findErrorOption(result.cause));
       toastManager.add({
         type: "error",
-        title: "Could not delete skill",
+        title: m(msg("Could not delete skill")),
         description:
           failure?._tag === "ServerSkillFileError"
             ? failure.reason
-            : `The SKILL.md for "${deleteTarget.name}" could not be archived.`,
+            : m(msg`The SKILL.md for "${{ name: deleteTarget.name }}" could not be archived.`),
       });
       return;
     }
     toastManager.add({
       type: "success",
-      title: "Skill deleted",
-      description: `\`${deleteTarget.name}\` was removed from this environment.`,
+      title: m(msg("Skill deleted")),
+      description: m(msg`\`${{ name: deleteTarget.name }}\` was removed from this environment.`),
     });
     setDeleteTarget(null);
   };
@@ -135,10 +138,10 @@ export function SkillsSettingsPanel({ environmentId }: { readonly environmentId:
     const open = openName === rowKey;
     const fromText =
       row.providerLabels.length === 0
-        ? "Not discovered by any provider right now"
+        ? gt`Not discovered by any provider right now`
         : row.providerLabels.length === 1
-          ? `From ${row.providerLabels[0]}`
-          : `From ${row.providerLabels.length} providers: ${row.providerLabels.join(", ")}`;
+          ? gt`From ${{ provider: row.providerLabels[0] }}`
+          : gt`From ${{ count: row.providerLabels.length }} providers: ${{ providers: row.providerLabels.join(", ") }}`;
     return (
       <Collapsible
         key={rowKey}
@@ -148,7 +151,7 @@ export function SkillsSettingsPanel({ environmentId }: { readonly environmentId:
         <article>
           <div className="flex min-h-10 items-center hover:bg-muted/35 sm:min-h-9">
             <CollapsibleTrigger
-              aria-label={`Show details for skill ${row.name}`}
+              aria-label={gt`Show details for skill ${{ name: row.name }}`}
               className="group flex min-h-10 min-w-0 flex-1 items-center gap-2.5 px-3 text-left sm:min-h-9 sm:px-4"
             >
               <ChevronRightIcon
@@ -163,7 +166,7 @@ export function SkillsSettingsPanel({ environmentId }: { readonly environmentId:
                 {row.name}
               </span>
               <span className="hidden min-w-0 flex-1 truncate text-xs text-muted-foreground/80 group-data-panel-open:hidden sm:block">
-                {row.description ?? "No description"}
+                {row.description ?? gt`No description`}
               </span>
             </CollapsibleTrigger>
             <div className="me-3 shrink-0 sm:me-4">
@@ -171,7 +174,7 @@ export function SkillsSettingsPanel({ environmentId }: { readonly environmentId:
                 checked={!disabled}
                 disabled={!canToggle}
                 onCheckedChange={(checked) => setSkillDisabled(row.name, !checked)}
-                aria-label={`Enable skill ${row.name}`}
+                aria-label={gt`Enable skill ${{ name: row.name }}`}
               />
             </div>
           </div>
@@ -186,7 +189,7 @@ export function SkillsSettingsPanel({ environmentId }: { readonly environmentId:
                 <p className="mt-1.5 text-xs text-muted-foreground/80">
                   {fromText}
                   {row.editableInstanceId === undefined && row.providerLabels.length > 0
-                    ? " · Read-only: only Claude user skills can be edited here."
+                    ? gt` · Read-only: only Claude user skills can be edited here.`
                     : ""}
                 </p>
                 {row.editableInstanceId !== undefined ? (
@@ -199,7 +202,7 @@ export function SkillsSettingsPanel({ environmentId }: { readonly environmentId:
                         setEditor({ instanceId: row.editableInstanceId!, name: row.name })
                       }
                     >
-                      <PencilIcon aria-hidden /> Edit
+                      <PencilIcon aria-hidden /> <T>Edit</T>
                     </Button>
                     <Button
                       variant="destructive-outline"
@@ -207,7 +210,7 @@ export function SkillsSettingsPanel({ environmentId }: { readonly environmentId:
                       disabled={!canDelete}
                       onClick={() => setDeleteTarget(row)}
                     >
-                      <Trash2Icon aria-hidden /> Delete
+                      <Trash2Icon aria-hidden /> <T>Delete</T>
                     </Button>
                   </div>
                 ) : null}
@@ -221,18 +224,20 @@ export function SkillsSettingsPanel({ environmentId }: { readonly environmentId:
 
   return (
     <SettingsPageContainer>
-      <SettingsSection title="Skills">
+      <SettingsSection title={gt`Skills`}>
         <p className="px-3 pb-1 text-xs text-muted-foreground sm:px-4">
-          Skills providers discovered on this environment. Turning one off hides it from the `$`
-          menu across providers. Claude sends typed `$name` mentions as plain text. Claude user
-          skills can be edited and deleted here; the change lands in every project's `$` menu.
+          <T>
+            Skills providers discovered on this environment. Turning one off hides it from the `$`
+            menu across providers. Claude sends typed `$name` mentions as plain text. Claude user
+            skills can be edited and deleted here; the change lands in every project's `$` menu.
+          </T>
         </p>
         <div className="flex items-center gap-2 px-3 pb-3 pt-2 sm:px-4">
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search skills…"
-            aria-label="Search skills"
+            placeholder={gt`Search skills…`}
+            aria-label={gt`Search skills`}
             className="max-w-72"
           />
           {claudeInstances.length > 1 ? (
@@ -244,8 +249,8 @@ export function SkillsSettingsPanel({ environmentId }: { readonly environmentId:
               value={newSkillInstanceId}
               onValueChange={(value) => setSelectedClaudeInstanceId(value)}
             >
-              <SelectTrigger size="sm" aria-label="Claude instance for new skill">
-                <SelectValue placeholder="Choose Claude instance" />
+              <SelectTrigger size="sm" aria-label={gt`Claude instance for new skill`}>
+                <SelectValue placeholder={gt`Choose Claude instance`} />
               </SelectTrigger>
               <SelectPopup>
                 {claudeInstances.map((provider) => (
@@ -265,15 +270,15 @@ export function SkillsSettingsPanel({ environmentId }: { readonly environmentId:
                 if (newSkillInstanceId) setEditor({ instanceId: newSkillInstanceId });
               }}
             >
-              <PlusIcon aria-hidden /> New skill
+              <PlusIcon aria-hidden /> <T>New skill</T>
             </Button>
           ) : null}
         </div>
         {filteredRows.length === 0 && filteredUndiscovered.length === 0 ? (
           <p className="px-3 py-6 text-sm text-muted-foreground sm:px-4">
             {skillRows.length === 0 && undiscoveredDisabled.length === 0
-              ? "No skills discovered yet. Skills appear here once a provider reports them (open a project's composer and type `$` to trigger a workspace scan)."
-              : `No skills match "${query.trim()}".`}
+              ? gt`No skills discovered yet. Skills appear here once a provider reports them (open a project's composer and type \`$\` to trigger a workspace scan).`
+              : gt`No skills match "${{ query: query.trim() }}".`}
           </p>
         ) : (
           <div className="text-base sm:text-sm">
@@ -301,18 +306,24 @@ export function SkillsSettingsPanel({ environmentId }: { readonly environmentId:
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete skill {deleteTarget?.name}?</AlertDialogTitle>
+            <AlertDialogTitle>
+              <T>
+                Delete skill <Var>{deleteTarget?.name}</Var>?
+              </T>
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              This archives the skill and its files under the Claude config directory, removing it
-              from the `$` menu. Other providers' skills are not changed.
+              <T>
+                This archives the skill and its files under the Claude config directory, removing it
+                from the `$` menu. Other providers' skills are not changed.
+              </T>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogClose render={<Button variant="ghost" disabled={deleting} />}>
-              Cancel
+              <T>Cancel</T>
             </AlertDialogClose>
             <Button variant="destructive" onClick={() => void confirmDelete()} disabled={deleting}>
-              {deleting ? "Deleting…" : "Delete skill"}
+              {deleting ? gt`Deleting…` : gt`Delete skill`}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>

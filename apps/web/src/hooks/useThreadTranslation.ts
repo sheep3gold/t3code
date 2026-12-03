@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary/target";
 import { readPreparedConnection } from "../state/session";
+import { useStableCallback } from "./useStableCallback";
 
 // Rows pass the text they show: ChatView's thread structure strips assistant text, so it
 // cannot be looked up by message id. The request goes to the thread's own environment; the
@@ -77,11 +78,10 @@ async function postTranslateRequest(
     }
   }
 
-  // Fallback for a primary-only world (plain browser dev sessions where the
-  // thread's environment has no prepared connection yet): resolve the primary
-  // target, attach the desktop local bearer token when one exists, and rely on
-  // cookies otherwise. Throws PrimaryEnvironmentDisabledError when there is no
-  // primary at all; the caller treats that like any other failure and retries.
+  // Fallback for a primary-only world (plain browser dev sessions where the thread's
+  // environment has no prepared connection yet): resolve the primary target, attach the
+  // desktop local bearer token when one exists, and rely on cookies otherwise. Throws
+  // PrimaryEnvironmentDisabledError when there is no primary; the caller retries like any failure.
   const url = resolvePrimaryEnvironmentHttpUrl("/api/translate");
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const bearerToken = await readDesktopPrimaryBearerToken().catch(() => null);
@@ -105,18 +105,9 @@ export function useThreadTranslation(input: {
   const [available, setAvailable] = useState(true);
   const [cache, setCache] = useState<ReadonlyMap<string, CacheEntry>>(new Map());
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
-  const cacheRef = useRef(cache);
   const inFlightRef = useRef(new Set<string>());
   const retryTimersRef = useRef(new Map<string, number>());
   const generationRef = useRef(0);
-  const environmentIdRef = useRef(environmentId);
-
-  useEffect(() => {
-    cacheRef.current = cache;
-  }, [cache]);
-  useEffect(() => {
-    environmentIdRef.current = environmentId;
-  }, [environmentId]);
 
   // Switching threads abandons in-flight bookkeeping; timers are cancelled so
   // a retry from the previous thread cannot write state after the switch.
@@ -125,6 +116,7 @@ export function useThreadTranslation(input: {
     setLastThreadKey(threadKey);
     setPendingIds(new Set());
   }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the previous thread's retry timers and in-flight requests; both live outside React
   useEffect(() => {
     generationRef.current += 1;
     inFlightRef.current.clear();
@@ -135,10 +127,9 @@ export function useThreadTranslation(input: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- refs are stable; the reset must run only on thread change
   }, [threadKey]);
 
-  const translateMessageRef = useRef<(messageId: string, text: string) => void>(() => {});
-  const translateMessage = useCallback((messageId: string, text: string) => {
+  const translateMessage = useStableCallback(function request(messageId: string, text: string) {
     if (text.trim().length === 0) return;
-    const cached = cacheRef.current.get(messageId);
+    const cached = cache.get(messageId);
     if (cached && cached.source === text) return;
     if (inFlightRef.current.has(messageId)) return;
 
@@ -162,7 +153,7 @@ export function useThreadTranslation(input: {
       });
     };
 
-    void postTranslateRequest(environmentIdRef.current, source)
+    void postTranslateRequest(environmentId, source)
       .then(async (response) => {
         if (response.status === 503) {
           // Not configured on this server; surface the state on the buttons.
@@ -194,32 +185,20 @@ export function useThreadTranslation(input: {
           retryTimersRef.current.delete(messageId);
           if (generation === generationRef.current) {
             inFlightRef.current.delete(messageId);
-            translateMessageRef.current(messageId, source);
+            request(messageId, source);
           }
         }, RETRY_DELAY_MS);
         retryTimersRef.current.set(messageId, timer);
       })
       .finally(finish);
-  }, []);
-  useEffect(() => {
-    translateMessageRef.current = translateMessage;
-  }, [translateMessage]);
+  });
 
-  const translationFor = useCallback(
-    (messageId: string, text: string): string | undefined => {
-      const entry = cache.get(messageId);
-      return entry && entry.source === text ? entry.translation : undefined;
-    },
-    [cache],
-  );
+  const translationFor = (messageId: string, text: string): string | undefined => {
+    const entry = cache.get(messageId);
+    return entry && entry.source === text ? entry.translation : undefined;
+  };
 
-  const pendingFor = useCallback(
-    (messageId: string): boolean => pendingIds.has(messageId),
-    [pendingIds],
-  );
+  const pendingFor = (messageId: string): boolean => pendingIds.has(messageId);
 
-  return useMemo(
-    () => ({ available, translateMessage, translationFor, pendingFor }),
-    [available, translateMessage, translationFor, pendingFor],
-  );
+  return { available, translateMessage, translationFor, pendingFor };
 }

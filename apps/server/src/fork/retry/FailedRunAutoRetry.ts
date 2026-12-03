@@ -119,11 +119,10 @@ export function autoRetryCommand(
 }
 
 /**
- * Settings → General → "Auto-retry failed threads". Watches every thread for a
- * run that ends failed on a transient provider error and continues it right
- * away: the provider usually recovers on the next request, and a wait only
- * gives the user time to race the retry by hand. Off by default; flipping the
- * switch takes effect on the next failure without a restart.
+ * Settings → General → "Auto-retry failed threads": continues a run that ends failed on a
+ * transient provider error right away, since the provider usually recovers on the next
+ * request and a wait only gives the user time to race the retry by hand. Off by default;
+ * flipping the switch takes effect on the next failure without a restart.
  */
 export const startFailedRunAutoRetry = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;

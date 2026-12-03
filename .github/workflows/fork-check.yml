@@ -78,10 +78,13 @@ jobs:
             base=$(git rev-parse HEAD^1)
           else
             # Commits and trees only: merge-base and a name-only diff never
-            # read blobs.
+            # read blobs. The branch goes under a ref the checkout does not
+            # have: a fetch skips a ref it already holds at the same commit and
+            # does not deepen it, so a branch two commits deep found no
+            # merge base with main and fell back to HEAD^ (its last commit).
             timeout 120 git fetch --no-tags --filter=blob:none --depth=500 origin \
               "+refs/heads/main:refs/remotes/origin/main" \
-              "+refs/heads/$GITHUB_REF_NAME:refs/remotes/origin/$GITHUB_REF_NAME" || true
+              "+refs/heads/$GITHUB_REF_NAME:refs/remotes/origin/fork-check-head" || true
             base=$(git merge-base HEAD origin/main 2>/dev/null || true)
             if [ -z "$base" ]; then
               base="${{ github.event.before }}"

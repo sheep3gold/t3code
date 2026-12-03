@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
 import { isOptionSelected } from "@t3tools/client-runtime/assistantOptions";
@@ -21,6 +22,7 @@ export function AssistantOptionChips({
   onSend,
   disabled = false,
 }: AssistantOptionChipsProps) {
+  const gt = useGT();
   if (options.length === 0) return null;
 
   return (
@@ -28,6 +30,7 @@ export function AssistantOptionChips({
       <View className="flex-row flex-wrap gap-2">
         {options.map((label) => {
           const selected = isOptionSelected(prompt, label);
+          const toggleAction = selected ? gt`Click to undo` : gt`Add to composer`;
           return (
             <View
               key={label}
@@ -39,7 +42,7 @@ export function AssistantOptionChips({
             >
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${selected ? "移除" : "加入输入框"}：${label}`}
+                accessibilityLabel={`${toggleAction}: ${label}`}
                 accessibilityState={{ disabled, selected }}
                 disabled={disabled}
                 className="min-h-12 min-w-0 shrink justify-center px-3 py-2 active:opacity-70"
@@ -57,7 +60,7 @@ export function AssistantOptionChips({
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`只发送这一条：${label}`}
+                accessibilityLabel={gt`Send only this one: ${{ label }}`}
                 accessibilityState={{ disabled }}
                 disabled={disabled}
                 className={cn(
