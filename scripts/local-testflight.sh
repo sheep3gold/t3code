@@ -35,6 +35,9 @@ ASC_ISSUER_ID=9530561c-e298-4fd3-8996-83ac712300bb
 CLOUD_CERT=C742144371D2E18B583D669007576C085BA6B3ED
 WORK="/tmp/t3code-ios-direct"
 GUI_DIR="$HOME/Library/Application Support/t3code-ios"
+# xcodebuild derived data stays out of the checkout: apps/mobile's tsconfig includes **/*.ts, so
+# the SourcePackages checkouts it leaves behind (clerk-ios ships e2e-tests) fail the typecheck gate.
+DERIVED="$HOME/Library/Caches/t3code-ios-local/DerivedData"
 
 # SSH 会话拿不到登录钥匙串里的私钥：codesign 连开发证书都报 errSecInternalComponent，
 # 云托管的 Distribution 证书更是只活在钥匙串里。和 y4/wenqu 一样放进一次性 LaunchAgent
@@ -128,6 +131,9 @@ trap 'release_signing_lane' EXIT
 
 cd "$REPO" || exit 9
 rm -rf node_modules
+# pnpm's resolver keeps thousands of registry metadata cache files open (4,000+ after a big
+# upstream merge); launchd's 2,048 soft limit fails it with EMFILE.
+ulimit -n 61440
 pnpm install --prefer-offline >>"$LOG" 2>&1 || { echo "EXIT:1 (pnpm install)" >>"$LOG"; tail -5 "$LOG"; exit 1; }
 
 # The relay chain (EAS Workflows) shares this ASC app and consumes build
@@ -186,8 +192,9 @@ PY
 </plist>
 PLIST
   echo "Archiving T3Code (build $NEXT_BUILD)" >>"$LOG"
+  mkdir -p "$DERIVED"
   xcodebuild -quiet -workspace ios/T3Code.xcworkspace -scheme T3Code -configuration Release \
-    -destination 'generic/platform=iOS' -derivedDataPath ./build -archivePath "$WORK/T3Code.xcarchive" \
+    -destination 'generic/platform=iOS' -derivedDataPath "$DERIVED" -archivePath "$WORK/T3Code.xcarchive" \
     -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
     DEVELOPMENT_TEAM="$TEAM_ID" -allowProvisioningUpdates archive >>"$LOG" 2>&1 || { echo "EXIT:1 (archive)" >>"$LOG"; return 1; }
 
