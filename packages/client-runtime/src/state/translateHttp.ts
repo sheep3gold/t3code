@@ -52,15 +52,16 @@ export const translateEnvironmentTexts = Effect.fn("translateEnvironmentTexts")(
 export function createEnvironmentTranslateAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
 ) {
+  const prepareConnection = Effect.fn("EnvironmentTranslateAtoms.prepareConnection")(function* () {
+    const supervisor = yield* EnvironmentSupervisor;
+    const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+    if (Option.isNone(prepared)) return yield* Effect.never;
+    return prepared.value;
+  });
+
   const withPreparedConnection = <A, E2, R2>(
     request: (prepared: PreparedConnection) => Effect.Effect<A, E2, R2>,
-  ) =>
-    Effect.gen(function* () {
-      const supervisor = yield* EnvironmentSupervisor;
-      const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-      if (Option.isNone(prepared)) return yield* Effect.never;
-      return yield* request(prepared.value);
-    });
+  ) => Effect.flatMap(prepareConnection(), request);
 
   const withRequestContext = <A, E2, R2>(
     request: (context: TranslateRequestContext) => Effect.Effect<A, E2, R2>,

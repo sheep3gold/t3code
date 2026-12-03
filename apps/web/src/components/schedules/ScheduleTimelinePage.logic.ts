@@ -1,4 +1,7 @@
 import type { EnvironmentThreadSchedule } from "@t3tools/contracts";
+import { msg, part, plural } from "gt-react";
+
+import { m, type MessageResolver } from "../../i18n/messages";
 
 export type ScheduleGroupKey = "upcoming" | "recurring" | "paused" | "completed";
 
@@ -65,31 +68,52 @@ export function groupSchedules(
   return groups;
 }
 
-export function formatInterval(seconds: number | null): string {
-  if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) return "Repeats";
+export function formatInterval(seconds: number | null, resolve: MessageResolver = m): string {
+  if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) {
+    return resolve(msg("Repeats"));
+  }
   if (seconds % 86_400 === 0) {
-    const days = seconds / 86_400;
-    return `Every ${days} ${days === 1 ? "day" : "days"}`;
+    const count = seconds / 86_400;
+    return resolve(
+      msg`Every ${plural(
+        { count },
+        { one: part`${{ count }} day`, other: part`${{ count }} days` },
+      )}`,
+    );
   }
   if (seconds % 3_600 === 0) {
-    const hours = seconds / 3_600;
-    return `Every ${hours} ${hours === 1 ? "hour" : "hours"}`;
+    const count = seconds / 3_600;
+    return resolve(
+      msg`Every ${plural(
+        { count },
+        { one: part`${{ count }} hour`, other: part`${{ count }} hours` },
+      )}`,
+    );
   }
-  const minutes = Math.round(seconds / 60);
-  return `Every ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  const count = Math.round(seconds / 60);
+  return resolve(
+    msg`Every ${plural(
+      { count },
+      { one: part`${{ count }} minute`, other: part`${{ count }} minutes` },
+    )}`,
+  );
 }
 
 export function resolveScheduleDraft(
   draft: ScheduleDraft,
   nowMs = Date.now(),
+  resolve: MessageResolver = m,
 ): { readonly value: ResolvedScheduleDraft | null; readonly error: string | null } {
   if (draft.mode === "once") {
     const atMs = Date.parse(draft.atLocal);
     if (!Number.isFinite(atMs)) {
-      return { value: null, error: "Choose when this task should run." };
+      return { value: null, error: resolve(msg("Choose when this task should run.")) };
     }
     if (atMs < nowMs + 15_000) {
-      return { value: null, error: "Choose a time at least 15 seconds from now." };
+      return {
+        value: null,
+        error: resolve(msg("Choose a time at least 15 seconds from now.")),
+      };
     }
     return { value: { at: new Date(atMs).toISOString() }, error: null };
   }
@@ -97,30 +121,36 @@ export function resolveScheduleDraft(
   if (draft.mode === "cron") {
     const cronExpression = draft.cronExpression.trim().replace(/\s+/g, " ");
     if (cronExpression.split(" ").length !== 5) {
-      return { value: null, error: "Enter a five-field cron expression." };
+      return { value: null, error: resolve(msg("Enter a five-field cron expression.")) };
     }
     const timezone = draft.timezone.trim();
-    if (!timezone) return { value: null, error: "Enter an IANA timezone." };
+    if (!timezone) return { value: null, error: resolve(msg("Enter an IANA timezone.")) };
     try {
       new Intl.DateTimeFormat("en", { timeZone: timezone }).format();
     } catch {
-      return { value: null, error: "Enter a valid IANA timezone." };
+      return { value: null, error: resolve(msg("Enter a valid IANA timezone.")) };
     }
     const skipDates = [...new Set(draft.skipDatesText.split(/[\s,]+/).filter(Boolean))].sort();
     if (skipDates.length > 366 || skipDates.some((value) => !/^\d{4}-\d{2}-\d{2}$/.test(value))) {
-      return { value: null, error: "Skip dates must be YYYY-MM-DD values separated by commas." };
+      return {
+        value: null,
+        error: resolve(msg("Skip dates must be YYYY-MM-DD values separated by commas.")),
+      };
     }
     return { value: { cronExpression, timezone, skipDates }, error: null };
   }
 
   const amount = Number(draft.everyAmount);
   if (!Number.isInteger(amount) || amount <= 0) {
-    return { value: null, error: "Enter a whole-number interval." };
+    return { value: null, error: resolve(msg("Enter a whole-number interval.")) };
   }
   const multiplier = draft.everyUnit === "days" ? 86_400 : draft.everyUnit === "hours" ? 3_600 : 60;
   const everySeconds = amount * multiplier;
   if (everySeconds < 60) {
-    return { value: null, error: "Recurring tasks must be at least one minute apart." };
+    return {
+      value: null,
+      error: resolve(msg("Recurring tasks must be at least one minute apart.")),
+    };
   }
   return { value: { everySeconds }, error: null };
 }

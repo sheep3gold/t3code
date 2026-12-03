@@ -1,12 +1,7 @@
 /**
- * Claude skill file editing on the upstream base.
- *
- * Same behavior the V1 fork shipped for the `server.skill*` RPCs: read,
- * upsert (with rename), and delete of `SKILL.md` files under
- * `<claude configDir>/skills/<name>/`, with a backup before any destructive
- * change. Upstream can only *discover* skills; this module adds the write
- * path, so it carries its own copies of the frontmatter pattern and the
- * config-dir resolution to avoid reaching into upstream's file internals.
+ * Claude skill file editing on the upstream base: read, upsert (with rename), and delete of
+ * `SKILL.md` files under `<claude configDir>/skills/<name>/`, with a backup before any
+ * destructive change. Upstream can only *discover* skills; the helpers here are its own.
  *
  * @module fork/skills/skillFiles
  */

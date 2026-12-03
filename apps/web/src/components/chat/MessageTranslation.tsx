@@ -1,5 +1,6 @@
 import { use } from "react";
 import { LanguagesIcon } from "lucide-react";
+import { T, useGT } from "gt-react";
 
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
@@ -52,6 +53,7 @@ export function MessageTranslationBlock({
 // flight. Rendered in the same hover-revealed action row as copy/revert.
 export function MessageTranslateButton({ messageId, text }: { messageId: string; text: string }) {
   const ctx = use(TimelineRowCtx);
+  const gt = useGT();
   if (!ctx.translationAvailable) return null;
   if (ctx.translationForMessage(messageId, text) !== undefined) return null;
   const pending = ctx.translationPendingFor(messageId);
@@ -65,7 +67,7 @@ export function MessageTranslateButton({ messageId, text }: { messageId: string;
             variant="ghost"
             disabled={pending}
             onClick={() => ctx.onTranslateMessage(messageId, text)}
-            aria-label="翻译为中文"
+            aria-label={gt`Translate to Chinese`}
           />
         }
       >
@@ -75,7 +77,9 @@ export function MessageTranslateButton({ messageId, text }: { messageId: string;
           <LanguagesIcon className="size-3" aria-hidden />
         )}
       </TooltipTrigger>
-      <TooltipPopup side="top">翻译为中文</TooltipPopup>
+      <TooltipPopup side="top">
+        <T>Translate to Chinese</T>
+      </TooltipPopup>
     </Tooltip>
   );
 }

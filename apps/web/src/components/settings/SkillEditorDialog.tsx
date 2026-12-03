@@ -1,12 +1,14 @@
 import { type EnvironmentId, type ProviderInstanceId, type ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Cause, Option } from "effect";
+import { msg, T, useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { getDefaultProviderInstanceModel } from "../../providerInstances";
 import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
 import { useProjects } from "../../state/entities";
+import { m } from "../../i18n/messages";
 import { newMessageId, newThreadId } from "../../lib/utils";
 import { toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
@@ -82,6 +84,7 @@ export function SkillEditorDialog({
   readonly instanceId: ProviderInstanceId;
   readonly initial?: { readonly name: string } | undefined;
 }) {
+  const gt = useGT();
   const canUpsert = useAtomValue(serverEnvironment.skillUpsert.permissionAtom(environmentId));
   const skillRead = useAtomCommand(serverEnvironment.skillRead, { reportFailure: false });
   const skillUpsert = useAtomCommand(serverEnvironment.skillUpsert, { reportFailure: false });
@@ -104,6 +107,7 @@ export function SkillEditorDialog({
   const editingName = initial?.name;
 
   // Load the current SKILL.md when editing.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reads the existing SKILL.md over RPC when the dialog opens, and drops the reply after close or unmount.
   useEffect(() => {
     if (!open || editingName === undefined) return;
     let cancelled = false;
@@ -117,11 +121,11 @@ export function SkillEditorDialog({
         const failure = Option.getOrNull(Cause.findErrorOption(result.cause));
         toastManager.add({
           type: "error",
-          title: "Could not load skill",
+          title: m(msg("Could not load skill")),
           description:
             failure?._tag === "ServerSkillFileError"
               ? failure.reason
-              : `The SKILL.md for "${editingName}" could not be read.`,
+              : m(msg`The SKILL.md for "${{ name: editingName }}" could not be read.`),
         });
         onOpenChange(false);
         return;
@@ -170,6 +174,7 @@ export function SkillEditorDialog({
     return { failed: false as const, text: assistantMessage.text };
   })();
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Applies the optimize thread's reply, which arrives from the thread stream, and raises its toast.
   useEffect(() => {
     if (!optimizeReply) return;
     // oxlint-disable-next-line react/set-state-in-effect -- The reply arrives from the thread stream and also raises a toast, which may not run during render.
@@ -178,8 +183,8 @@ export function SkillEditorDialog({
     if (optimizeReply.failed) {
       toastManager.add({
         type: "error",
-        title: "Optimization failed",
-        description: "The provider did not return an answer. Try again.",
+        title: m(msg("Optimization failed")),
+        description: m(msg("The provider did not return an answer. Try again.")),
       });
       return;
     }
@@ -187,9 +192,12 @@ export function SkillEditorDialog({
     if (!extracted) {
       toastManager.add({
         type: "error",
-        title: "Could not parse the optimized skill",
-        description:
-          "The provider's answer was not a valid skill draft. Try a more specific instruction.",
+        title: m(msg("Could not parse the optimized skill")),
+        description: m(
+          msg(
+            "The provider's answer was not a valid skill draft. Try a more specific instruction.",
+          ),
+        ),
       });
       return;
     }
@@ -199,8 +207,8 @@ export function SkillEditorDialog({
     setOptimizeInstruction("");
     toastManager.add({
       type: "success",
-      title: "Skill optimized",
-      description: "Review the result, then save to write it to disk.",
+      title: m(msg("Skill optimized")),
+      description: m(msg("Review the result, then save to write it to disk.")),
     });
   }, [optimizeReply]);
 
@@ -227,18 +235,18 @@ export function SkillEditorDialog({
       const failure = Option.getOrNull(Cause.findErrorOption(result.cause));
       toastManager.add({
         type: "error",
-        title: "Could not save skill",
+        title: m(msg("Could not save skill")),
         description:
           failure?._tag === "ServerSkillFileError"
             ? failure.reason
-            : "The server rejected the write. Please retry.",
+            : m(msg("The server rejected the write. Please retry.")),
       });
       return;
     }
     toastManager.add({
       type: "success",
-      title: editingName ? "Skill updated" : "Skill created",
-      description: `\`${result.value.name}\` is live in the \`$\` menu.`,
+      title: editingName ? m(msg("Skill updated")) : m(msg("Skill created")),
+      description: m(msg`\`${{ name: result.value.name }}\` is live in the \`$\` menu.`),
     });
     reset();
     onOpenChange(false);
@@ -249,8 +257,8 @@ export function SkillEditorDialog({
     if (!project) {
       toastManager.add({
         type: "warning",
-        title: "No project available",
-        description: "AI optimization needs a project to run the provider in.",
+        title: m(msg("No project available")),
+        description: m(msg("AI optimization needs a project to run the provider in.")),
       });
       return;
     }
@@ -259,8 +267,8 @@ export function SkillEditorDialog({
     if (!model) {
       toastManager.add({
         type: "warning",
-        title: "No model available",
-        description: "This provider instance has no model to run the optimization with.",
+        title: m(msg("No model available")),
+        description: m(msg("This provider instance has no model to run the optimization with.")),
       });
       return;
     }
@@ -285,8 +293,8 @@ export function SkillEditorDialog({
       setOptimizing(false);
       toastManager.add({
         type: "error",
-        title: "Optimization failed",
-        description: "Could not create the optimization thread.",
+        title: m(msg("Optimization failed")),
+        description: m(msg("Could not create the optimization thread.")),
       });
       return;
     }
@@ -315,8 +323,8 @@ export function SkillEditorDialog({
       setOptimizing(false);
       toastManager.add({
         type: "error",
-        title: "Optimization failed",
-        description: "The provider turn could not be started.",
+        title: m(msg("Optimization failed")),
+        description: m(msg("The provider turn could not be started.")),
       });
       return;
     }
@@ -334,16 +342,20 @@ export function SkillEditorDialog({
     >
       <DialogPopup className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{editingName ? `Edit skill ${editingName}` : "New skill"}</DialogTitle>
+          <DialogTitle>
+            {editingName ? gt`Edit skill ${{ name: editingName }}` : gt`New skill`}
+          </DialogTitle>
           <DialogDescription>
-            Saved as a Claude user skill on this environment — available in every project's `$`
-            menu.
+            <T>
+              Saved as a Claude user skill on this environment, available in every project's `$`
+              menu.
+            </T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           {loading ? (
             <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
-              <Spinner className="size-4" /> Loading SKILL.md…
+              <Spinner className="size-4" /> <T>Loading SKILL.md…</T>
             </div>
           ) : (
             <form
@@ -354,7 +366,9 @@ export function SkillEditorDialog({
               }}
             >
               <div className="grid gap-1.5">
-                <Label htmlFor="skill-name">Name</Label>
+                <Label htmlFor="skill-name">
+                  <T>Name</T>
+                </Label>
                 <Input
                   id="skill-name"
                   placeholder="review-diff"
@@ -365,15 +379,17 @@ export function SkillEditorDialog({
                 />
                 {!nameValid && nameTrimmed.length > 0 ? (
                   <p className="text-xs text-destructive">
-                    Lowercase letters, digits and dashes, starting with a letter or digit.
+                    <T>Lowercase letters, digits and dashes, starting with a letter or digit.</T>
                   </p>
                 ) : null}
               </div>
               <div className="grid gap-1.5">
-                <Label htmlFor="skill-description">Description</Label>
+                <Label htmlFor="skill-description">
+                  <T>Description</T>
+                </Label>
                 <Input
                   id="skill-description"
-                  placeholder="What this skill does, in one line"
+                  placeholder={gt`What this skill does, in one line`}
                   value={description}
                   disabled={saving || optimizing}
                   onChange={(event) => setDescription(event.target.value)}
@@ -381,7 +397,9 @@ export function SkillEditorDialog({
               </div>
               <div className="grid gap-1.5">
                 <div className="flex items-center justify-between">
-                  <Label htmlFor="skill-body">Instructions (markdown)</Label>
+                  <Label htmlFor="skill-body">
+                    <T>Instructions (markdown)</T>
+                  </Label>
                   <Button
                     type="button"
                     variant="outline"
@@ -389,7 +407,7 @@ export function SkillEditorDialog({
                     disabled={body.trim().length === 0 || optimizing}
                     onClick={() => setOptimizeOpen(true)}
                   >
-                    AI optimize…
+                    <T>AI optimize…</T>
                   </Button>
                 </div>
                 <Textarea
@@ -403,11 +421,13 @@ export function SkillEditorDialog({
               </div>
               {optimizeOpen ? (
                 <div className="grid gap-2 rounded-md border border-border p-3">
-                  <Label htmlFor="skill-optimize-instruction">Optimization request</Label>
+                  <Label htmlFor="skill-optimize-instruction">
+                    <T>Optimization request</T>
+                  </Label>
                   <Textarea
                     id="skill-optimize-instruction"
                     className="min-h-20"
-                    placeholder="e.g. Rewrite the steps so a beginner can follow them"
+                    placeholder={gt`e.g. Rewrite the steps so a beginner can follow them`}
                     value={optimizeInstruction}
                     onChange={(event) => setOptimizeInstruction(event.target.value)}
                     disabled={optimizing}
@@ -421,10 +441,10 @@ export function SkillEditorDialog({
                     >
                       {optimizing ? (
                         <>
-                          <Spinner className="size-3.5" /> Optimizing…
+                          <Spinner className="size-3.5" /> <T>Optimizing…</T>
                         </>
                       ) : (
-                        "Run optimization"
+                        gt`Run optimization`
                       )}
                     </Button>
                     <Button
@@ -434,7 +454,7 @@ export function SkillEditorDialog({
                       disabled={optimizing}
                       onClick={() => setOptimizeOpen(false)}
                     >
-                      Cancel
+                      <T>Cancel</T>
                     </Button>
                   </div>
                 </div>
@@ -444,10 +464,10 @@ export function SkillEditorDialog({
         </DialogPanel>
         <DialogFooter variant="bare">
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>
-            Cancel
+            <T>Cancel</T>
           </Button>
           <Button onClick={() => void save()} disabled={!canSave}>
-            {saving ? "Saving…" : "Save skill"}
+            {saving ? gt`Saving…` : gt`Save skill`}
           </Button>
         </DialogFooter>
       </DialogPopup>

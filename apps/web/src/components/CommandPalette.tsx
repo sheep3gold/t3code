@@ -1862,12 +1862,12 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
-    value: "action:workflows",
-    searchTerms: ["workflows", "steps", "automation", "retry", "durable"],
-    title: gt`Open workflows`,
+    value: "action:workflow-admin",
+    searchTerms: ["workflow admin", "manage workflows", "steps", "retry", "durable"],
+    title: gt`Open workflow admin`,
     icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
-      await navigate({ to: "/workflows" });
+      await navigate({ to: "/workflow-admin" });
     },
   });
 

@@ -1,3 +1,4 @@
+import { T, useGT, Var } from "gt-react-native";
 import { View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
 
@@ -7,10 +8,16 @@ interface SessionModelIndicatorProps {
 }
 
 export function SessionModelIndicator({ model }: SessionModelIndicatorProps) {
+  const gt = useGT();
   return (
-    <View accessibilityLabel={`auto model: ${model}`} className="max-w-full self-start">
+    <View
+      accessibilityLabel={gt`Model actually used for auto: ${{ model }}`}
+      className="max-w-full self-start"
+    >
       <AppText className="text-xs text-foreground" numberOfLines={1}>
-        auto → {model}
+        <T>
+          auto → <Var>{model}</Var>
+        </T>
       </AppText>
     </View>
   );

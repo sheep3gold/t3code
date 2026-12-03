@@ -1,5 +1,6 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import type { EnvironmentArtifactKind, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 
@@ -12,8 +13,8 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { useSettingsEnvironmentFilter } from "../settings/settings-environment-filter";
 
-const KIND_LABEL: Record<EnvironmentArtifactKind, string> = {
-  text: "Text",
+const KIND_LABEL: Record<EnvironmentArtifactKind, string | Msg> = {
+  text: msg("Text"),
   markdown: "Markdown",
   json: "JSON",
   html: "HTML",
@@ -28,6 +29,7 @@ function formatDate(value: string): string {
 export function SettingsArtifactsRouteScreen() {
   const navigation = useNavigation();
   const environmentMenu = useSettingsEnvironmentMenu();
+  const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const projectGroup = projectGroups.find((group) => group.key === selectedProjectKey);
   const project = projectGroup?.members
@@ -38,10 +40,10 @@ export function SettingsArtifactsRouteScreen() {
 
   if (!project) {
     return (
-      <SettingsScreen title="Artifacts" menus={[environmentMenu]}>
+      <SettingsScreen title={gt`Artifacts`} menus={[environmentMenu]}>
         <View className="flex-1 items-center justify-center px-8">
           <Text className="text-center text-base text-foreground-muted">
-            Select a project to browse its saved artifacts.
+            <T>Select a project to browse its saved artifacts.</T>
           </Text>
         </View>
       </SettingsScreen>
@@ -74,9 +76,11 @@ function ArtifactList({
   readonly onOpen: (slug: string) => void;
 }) {
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { artifacts, error, isPending, refresh } = useArtifacts(project.environmentId, project.id);
+  const gt = useGT();
+  const m = useMessages();
+  const { artifacts, error, isInitial, refresh } = useArtifacts(project.environmentId, project.id);
   return (
-    <SettingsScreen title="Artifacts" menus={[environmentMenu]}>
+    <SettingsScreen title={gt`Artifacts`} menus={[environmentMenu]}>
       <ScrollView
         className="flex-1 bg-sheet"
         contentInsetAdjustmentBehavior="automatic"
@@ -89,30 +93,36 @@ function ArtifactList({
               key={artifact.slug}
               icon="doc.text"
               label={artifact.name}
-              value={`${KIND_LABEL[artifact.kind]} · v${artifact.currentVersion}`}
+              value={`${m(KIND_LABEL[artifact.kind])} · v${artifact.currentVersion}`}
               onPress={() => onOpen(artifact.slug)}
             />
           ))}
         </SettingsSection>
-        {isPending && artifacts.length === 0 ? (
-          <ActivityIndicator accessibilityLabel="Loading artifacts" />
-        ) : null}
+        {isInitial ? <ActivityIndicator accessibilityLabel={gt`Loading artifacts`} /> : null}
         {error ? (
           <Pressable
             accessibilityRole="button"
             className="rounded-xl bg-grouped-card p-4"
             onPress={refresh}
           >
-            <Text className="font-t3-semibold text-foreground">Artifacts unavailable</Text>
-            <Text className="mt-1 text-sm text-foreground-muted">{error} Tap to retry.</Text>
+            <Text className="font-t3-semibold text-foreground">
+              <T>Artifacts unavailable</T>
+            </Text>
+            <Text className="mt-1 text-sm text-foreground-muted">
+              <T>
+                <Var>{error}</Var> Tap to retry.
+              </T>
+            </Text>
           </Pressable>
         ) : null}
-        {!isPending && !error && artifacts.length === 0 ? (
+        {!isInitial && !error && artifacts.length === 0 ? (
           <View className="items-center gap-2 px-8 py-16">
             <SymbolView name="archivebox" size={30} tintColorClassName="accent-icon" />
-            <Text className="font-t3-semibold text-foreground">No artifacts yet</Text>
+            <Text className="font-t3-semibold text-foreground">
+              <T>No artifacts yet</T>
+            </Text>
             <Text className="text-center text-sm text-foreground-muted">
-              Artifacts saved by agents for this project will appear here.
+              <T>Artifacts saved by agents for this project will appear here.</T>
             </Text>
           </View>
         ) : null}
@@ -128,22 +138,24 @@ type DetailParams = {
 };
 
 export function SettingsArtifactDetailRouteScreen({ route }: StaticScreenProps<DetailParams>) {
+  const gt = useGT();
+  const m = useMessages();
   const params = route.params;
   const [version, setVersion] = useState<number | undefined>();
-  const { detail, versions, error, isPending } = useArtifact(
+  const { detail, versions, error, isInitial } = useArtifact(
     params.environmentId,
     params.projectId,
     params.slug,
     version,
   );
   return (
-    <SettingsScreen title={detail?.name ?? "Artifact"}>
+    <SettingsScreen title={detail?.name ?? gt`Artifact`}>
       <ScrollView
         className="flex-1 bg-sheet"
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-5 px-5 py-4"
       >
-        {isPending && !detail ? <ActivityIndicator accessibilityLabel="Loading artifact" /> : null}
+        {isInitial ? <ActivityIndicator accessibilityLabel={gt`Loading artifact`} /> : null}
         {error ? <Text className="text-base text-destructive">{error}</Text> : null}
         {detail ? (
           <>
@@ -151,7 +163,7 @@ export function SettingsArtifactDetailRouteScreen({ route }: StaticScreenProps<D
               <View className="flex-row flex-wrap items-center gap-2">
                 <Text className="text-xl font-t3-bold text-foreground">{detail.name}</Text>
                 <Text className="text-sm text-foreground-muted">
-                  {KIND_LABEL[detail.kind]} · v{detail.version}
+                  {m(KIND_LABEL[detail.kind])} · v{detail.version}
                 </Text>
               </View>
               {detail.description ? (
@@ -161,19 +173,23 @@ export function SettingsArtifactDetailRouteScreen({ route }: StaticScreenProps<D
                 {detail.versionReason} · {formatDate(detail.versionCreatedAt)}
               </Text>
             </View>
-            <SettingsSection title="Content">
+            <SettingsSection title={gt`Content`}>
               <View className="rounded-2xl bg-grouped-card p-4">
                 <Text selectable className="font-mono text-sm leading-5 text-foreground">
                   {detail.content}
                 </Text>
               </View>
             </SettingsSection>
-            <SettingsSection title="Versions">
+            <SettingsSection title={gt`Versions`}>
               {versions.map((item) => (
                 <SettingsRow
                   key={item.version}
                   icon={item.version === detail.currentVersion ? "checkmark.circle" : "clock"}
-                  label={`Version ${item.version}${item.version === detail.currentVersion ? " · Current" : ""}`}
+                  label={
+                    item.version === detail.currentVersion
+                      ? gt`Version ${{ version: item.version }} · Current`
+                      : gt`Version ${{ version: item.version }}`
+                  }
                   value={`${item.reason} · ${formatDate(item.createdAt)}`}
                   onPress={() =>
                     setVersion(item.version === detail.currentVersion ? undefined : item.version)

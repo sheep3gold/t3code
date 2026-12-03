@@ -8,6 +8,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadSchedule } from "@t3tools/contracts";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   CalendarClockIcon,
   CheckCircle2Icon,
@@ -20,9 +21,10 @@ import {
   Repeat2Icon,
   Trash2Icon,
 } from "lucide-react";
-import { useMemo, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 
 import { isElectron } from "../../env";
+import { m, type MessageResolver } from "../../i18n/messages";
 import { useEnvironments } from "../../state/environments";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { scheduleEnvironment, useSchedules } from "../../state/schedules";
@@ -78,26 +80,26 @@ const GROUPS: ReadonlyArray<{
 }> = [
   {
     key: "upcoming",
-    title: "Upcoming",
-    description: "One-time tasks, ordered by their next run.",
+    title: msg("Upcoming"),
+    description: msg("One-time tasks, ordered by their next run."),
     icon: Clock3Icon,
   },
   {
     key: "recurring",
-    title: "Recurring",
-    description: "Tasks that continue on a fixed interval.",
+    title: msg("Recurring"),
+    description: msg("Tasks that continue on a fixed interval."),
     icon: Repeat2Icon,
   },
   {
     key: "paused",
-    title: "Paused",
-    description: "Tasks held until you resume them.",
+    title: msg("Paused"),
+    description: msg("Tasks held until you resume them."),
     icon: CirclePauseIcon,
   },
   {
     key: "completed",
-    title: "Completed",
-    description: "One-time tasks that have already run.",
+    title: msg("Completed"),
+    description: msg("One-time tasks that have already run."),
     icon: CheckCircle2Icon,
   },
 ];
@@ -116,9 +118,9 @@ function formatDate(value: string): string {
       }).format(date);
 }
 
-function formatRelative(value: string, nowMs = Date.now()): string {
+function formatRelative(value: string, resolve: MessageResolver = m, nowMs = Date.now()): string {
   const target = Date.parse(value);
-  if (!Number.isFinite(target)) return "Unknown time";
+  if (!Number.isFinite(target)) return resolve(msg("Unknown time"));
   const minutes = Math.round((target - nowMs) / 60_000);
   const formatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
   if (Math.abs(minutes) < 60) return formatter.format(minutes, "minute");
@@ -137,10 +139,10 @@ function defaultTimezone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
-function errorMessage(error: unknown): string {
+function errorMessage(error: unknown, resolve: MessageResolver = m): string {
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
-    : "The schedule operation failed.";
+    : resolve(msg("The schedule operation failed."));
 }
 
 function ProjectPicker({
@@ -152,6 +154,7 @@ function ProjectPicker({
   readonly value: string;
   readonly onChange: (key: string) => void;
 }) {
+  const gt = useGT();
   const environments = useEnvironments().environments;
   const environmentLabels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label]),
@@ -161,15 +164,15 @@ function ProjectPicker({
   return (
     <Select value={value} onValueChange={(next) => next && onChange(next)}>
       <SelectTrigger
-        aria-label="Schedule project"
+        aria-label={gt`Schedule project`}
         size="compact"
         variant="ghost"
         className="w-auto min-w-0"
       >
         <SelectValue>
           {selected
-            ? `${selected.title} · ${environmentLabels.get(selected.environmentId) ?? "Environment"}`
-            : "Choose project"}
+            ? `${selected.title} · ${environmentLabels.get(selected.environmentId) ?? gt`Environment`}`
+            : gt`Choose project`}
         </SelectValue>
       </SelectTrigger>
       <SelectPopup align="start" alignItemWithTrigger={false}>
@@ -180,7 +183,7 @@ function ProjectPicker({
               <span className="flex min-w-0 flex-col">
                 <span className="truncate">{project.title}</span>
                 <span className="truncate text-xs text-muted-foreground">
-                  {environmentLabels.get(project.environmentId) ?? "Environment"}
+                  {environmentLabels.get(project.environmentId) ?? gt`Environment`}
                 </span>
               </span>
             </SelectItem>
@@ -202,6 +205,8 @@ function CreateScheduleDialog({
   readonly project: EnvironmentProject;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const createSchedule = useAtomCommand(scheduleEnvironment.create, { reportFailure: false });
   const [threadId, setThreadId] = useState(threads[0]?.id ?? "");
   const [prompt, setPrompt] = useState("");
@@ -211,19 +216,21 @@ function CreateScheduleDialog({
   });
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const selectedThread = threads.find((thread) => thread.id === threadId);
+  const threadLabel = (thread: EnvironmentThreadShell) => thread.title.trim() || gt`New thread`;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmedPrompt = prompt.trim();
     if (!threadId) {
-      setError("Choose a thread for this task.");
+      setError(gt`Choose a thread for this task.`);
       return;
     }
     if (!trimmedPrompt) {
-      setError("Describe what the agent should do.");
+      setError(gt`Describe what the agent should do.`);
       return;
     }
-    const resolved = resolveScheduleDraft(draft);
+    const resolved = resolveScheduleDraft(draft, Date.now(), m);
     if (resolved.value === null) {
       setError(resolved.error);
       return;
@@ -243,7 +250,7 @@ function CreateScheduleDialog({
     setSubmitting(false);
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
-        setError(errorMessage(squashAtomCommandFailure(result)));
+        setError(errorMessage(squashAtomCommandFailure(result), m));
       }
       return;
     }
@@ -253,24 +260,28 @@ function CreateScheduleDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup>
-        <form onSubmit={submit}>
+        <form className="flex min-h-0 flex-col" onSubmit={submit}>
           <DialogHeader>
-            <DialogTitle>Schedule an agent task</DialogTitle>
+            <DialogTitle>
+              <T>Schedule an agent task</T>
+            </DialogTitle>
             <DialogDescription>
-              The selected thread will start a new agent turn when this task is due.
+              <T>The selected thread will start a new agent turn when this task is due.</T>
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <label className="flex flex-col gap-1.5 text-sm font-medium">
-              Thread
+              <T>Thread</T>
               <Select value={threadId} onValueChange={(value) => value && setThreadId(value)}>
-                <SelectTrigger aria-label="Scheduled task thread">
-                  <SelectValue placeholder="Choose a thread" />
+                <SelectTrigger aria-label={gt`Scheduled task thread`}>
+                  <SelectValue placeholder={gt`Choose a thread`}>
+                    {selectedThread && threadLabel(selectedThread)}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {threads.map((thread) => (
-                    <SelectItem key={thread.id} value={thread.id}>
-                      {thread.title}
+                    <SelectItem key={thread.id} label={threadLabel(thread)} value={thread.id}>
+                      {threadLabel(thread)}
                     </SelectItem>
                   ))}
                 </SelectPopup>
@@ -278,21 +289,21 @@ function CreateScheduleDialog({
             </label>
 
             <label className="flex flex-col gap-1.5 text-sm font-medium">
-              Task
+              <T>Task</T>
               <Textarea
                 aria-invalid={error !== null && prompt.trim().length === 0}
                 maxLength={20_000}
                 onChange={(event) => setPrompt(event.currentTarget.value)}
-                placeholder="Check the deployment and report only actionable failures."
+                placeholder={gt`Check the deployment and report only actionable failures.`}
                 value={prompt}
               />
               <span className="text-xs font-normal text-muted-foreground">
-                Write a complete instruction that can run without this conversation in view.
+                <T>Write a complete instruction that can run without this conversation in view.</T>
               </span>
             </label>
 
             <label className="flex flex-col gap-1.5 text-sm font-medium">
-              Schedule
+              <T>Schedule</T>
               <Select
                 value={draft.mode}
                 onValueChange={(value) => {
@@ -311,20 +322,34 @@ function CreateScheduleDialog({
                   setError(null);
                 }}
               >
-                <SelectTrigger aria-label="Schedule type">
-                  <SelectValue />
+                <SelectTrigger aria-label={gt`Schedule type`}>
+                  <SelectValue>
+                    {draft.mode === "once" ? (
+                      <T>Run once</T>
+                    ) : draft.mode === "interval" ? (
+                      <T>Repeat on an interval</T>
+                    ) : (
+                      <T>Use a cron expression</T>
+                    )}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  <SelectItem value="once">Run once</SelectItem>
-                  <SelectItem value="interval">Repeat on an interval</SelectItem>
-                  <SelectItem value="cron">Use a cron expression</SelectItem>
+                  <SelectItem value="once">
+                    <T>Run once</T>
+                  </SelectItem>
+                  <SelectItem value="interval">
+                    <T>Repeat on an interval</T>
+                  </SelectItem>
+                  <SelectItem value="cron">
+                    <T>Use a cron expression</T>
+                  </SelectItem>
                 </SelectPopup>
               </Select>
             </label>
 
             {draft.mode === "once" ? (
               <label className="flex flex-col gap-1.5 text-sm font-medium">
-                Run at
+                <T>Run at</T>
                 <Input
                   nativeInput
                   type="datetime-local"
@@ -336,7 +361,7 @@ function CreateScheduleDialog({
               </label>
             ) : draft.mode === "interval" ? (
               <div className="flex flex-col gap-1.5 text-sm font-medium">
-                Repeat every
+                <T>Repeat every</T>
                 <div className="grid grid-cols-[minmax(0,1fr)_minmax(8rem,auto)] gap-2">
                   <Input
                     nativeInput
@@ -357,13 +382,27 @@ function CreateScheduleDialog({
                       }
                     }}
                   >
-                    <SelectTrigger aria-label="Repeat unit">
-                      <SelectValue />
+                    <SelectTrigger aria-label={gt`Repeat unit`}>
+                      <SelectValue>
+                        {draft.everyUnit === "minutes" ? (
+                          <T>Minutes</T>
+                        ) : draft.everyUnit === "hours" ? (
+                          <T>Hours</T>
+                        ) : (
+                          <T>Days</T>
+                        )}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectPopup>
-                      <SelectItem value="minutes">Minutes</SelectItem>
-                      <SelectItem value="hours">Hours</SelectItem>
-                      <SelectItem value="days">Days</SelectItem>
+                      <SelectItem value="minutes">
+                        <T>Minutes</T>
+                      </SelectItem>
+                      <SelectItem value="hours">
+                        <T>Hours</T>
+                      </SelectItem>
+                      <SelectItem value="days">
+                        <T>Days</T>
+                      </SelectItem>
                     </SelectPopup>
                   </Select>
                 </div>
@@ -371,7 +410,7 @@ function CreateScheduleDialog({
             ) : (
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="flex flex-col gap-1.5 text-sm font-medium sm:col-span-2">
-                  Cron expression
+                  <T>Cron expression</T>
                   <Input
                     nativeInput
                     placeholder="0 9 * * 1-5"
@@ -381,14 +420,14 @@ function CreateScheduleDialog({
                     }
                   />
                   <span className="text-xs font-normal text-muted-foreground">
-                    Five fields: minute, hour, day of month, month, weekday.
+                    <T>Five fields: minute, hour, day of month, month, weekday.</T>
                   </span>
                 </label>
                 <label className="flex flex-col gap-1.5 text-sm font-medium">
-                  Timezone
+                  <T>Timezone</T>
                   <Input
                     nativeInput
-                    placeholder="Asia/Shanghai"
+                    placeholder={gt`Asia/Shanghai`}
                     value={draft.timezone}
                     onChange={(event) =>
                       setDraft({ ...draft, timezone: event.currentTarget.value })
@@ -396,7 +435,7 @@ function CreateScheduleDialog({
                   />
                 </label>
                 <label className="flex flex-col gap-1.5 text-sm font-medium">
-                  Skip dates
+                  <T>Skip dates</T>
                   <Input
                     nativeInput
                     placeholder="2026-10-01, 2026-10-02"
@@ -413,10 +452,10 @@ function CreateScheduleDialog({
           </DialogPanel>
           <DialogFooter>
             <DialogClose disabled={submitting} render={<Button variant="outline" />}>
-              Cancel
+              <T>Cancel</T>
             </DialogClose>
             <Button disabled={submitting || threads.length === 0} type="submit">
-              {submitting ? "Scheduling…" : "Schedule task"}
+              {submitting ? <T>Scheduling…</T> : <T>Schedule task</T>}
             </Button>
           </DialogFooter>
         </form>
@@ -438,6 +477,8 @@ function ScheduleRow({
   readonly onResume: () => void;
   readonly onDelete: () => void;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const active = schedule.status === "active";
   const primaryTime =
     schedule.status === "completed" && schedule.lastRunAt ? schedule.lastRunAt : schedule.nextRunAt;
@@ -470,14 +511,14 @@ function ScheduleRow({
               <h3 className="truncate text-sm font-semibold">{schedule.threadTitle}</h3>
               <Badge size="sm" variant={schedule.status === "paused" ? "outline" : "secondary"}>
                 {schedule.status === "paused"
-                  ? "Paused"
+                  ? gt`Paused`
                   : schedule.status === "completed"
-                    ? "Completed"
+                    ? gt`Completed`
                     : schedule.scheduleKind === "interval"
-                      ? formatInterval(schedule.intervalSeconds)
+                      ? formatInterval(schedule.intervalSeconds, m)
                       : schedule.scheduleKind === "cron"
-                        ? `Cron ${schedule.cronExpression}`
-                        : "Once"}
+                        ? gt`Cron ${{ expression: schedule.cronExpression }}`
+                        : gt({ context: "schedule that runs a single time" })`Once`}
               </Badge>
             </div>
             <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-sm leading-5 text-secondary-label">
@@ -487,7 +528,7 @@ function ScheduleRow({
           <div className="flex shrink-0 items-center gap-1">
             {schedule.status === "paused" ? (
               <Button
-                aria-label={`Resume ${schedule.threadTitle}`}
+                aria-label={gt`Resume ${{ title: schedule.threadTitle }}`}
                 disabled={busy}
                 onClick={onResume}
                 size="icon-sm"
@@ -497,7 +538,7 @@ function ScheduleRow({
               </Button>
             ) : schedule.status === "active" ? (
               <Button
-                aria-label={`Pause ${schedule.threadTitle}`}
+                aria-label={gt`Pause ${{ title: schedule.threadTitle }}`}
                 disabled={busy}
                 onClick={onPause}
                 size="icon-sm"
@@ -507,7 +548,7 @@ function ScheduleRow({
               </Button>
             ) : null}
             <Button
-              aria-label={`Delete ${schedule.threadTitle}`}
+              aria-label={gt`Delete ${{ title: schedule.threadTitle }}`}
               disabled={busy}
               onClick={onDelete}
               size="icon-sm"
@@ -519,14 +560,28 @@ function ScheduleRow({
         </div>
         <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-border/60 pt-2 text-xs text-muted-foreground">
           {schedule.status === "active" ? (
-            <span>Next run {formatRelative(schedule.nextRunAt)}</span>
+            <span>
+              <T>
+                Next run <Var>{formatRelative(schedule.nextRunAt, m)}</Var>
+              </T>
+            </span>
           ) : null}
-          {schedule.lastRunAt ? <span>Last ran {formatRelative(schedule.lastRunAt)}</span> : null}
+          {schedule.lastRunAt ? (
+            <span>
+              <T>
+                Last ran <Var>{formatRelative(schedule.lastRunAt, m)}</Var>
+              </T>
+            </span>
+          ) : null}
           {schedule.scheduleKind === "cron" && schedule.timezone ? (
             <span>{schedule.timezone}</span>
           ) : null}
           {schedule.skipDates.length > 0 ? (
-            <span>{schedule.skipDates.length} skipped dates</span>
+            <span>
+              <T>
+                <Var>{schedule.skipDates.length}</Var> skipped dates
+              </T>
+            </span>
           ) : null}
           <span className="font-mono">{schedule.id.slice(0, 8)}</span>
         </div>
@@ -542,7 +597,9 @@ function ScheduleTimeline({
   readonly project: EnvironmentProject;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
 }) {
-  const { schedules, error, isPending, refresh } = useSchedules(project.environmentId, project.id);
+  const { schedules, error, isInitial, refresh } = useSchedules(project.environmentId, project.id);
+  const gt = useGT();
+  const m = useMessages();
   const pauseSchedule = useAtomCommand(scheduleEnvironment.pause, { reportFailure: false });
   const resumeSchedule = useAtomCommand(scheduleEnvironment.resume, { reportFailure: false });
   const removeSchedule = useAtomCommand(scheduleEnvironment.remove, { reportFailure: false });
@@ -550,7 +607,7 @@ function ScheduleTimeline({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<EnvironmentThreadSchedule | null>(null);
-  const groups = useMemo(() => groupSchedules(schedules), [schedules]);
+  const groups = groupSchedules(schedules);
 
   const mutate = async (
     schedule: EnvironmentThreadSchedule,
@@ -566,13 +623,13 @@ function ScheduleTimeline({
     });
     setBusyId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      setActionError(errorMessage(squashAtomCommandFailure(result)));
+      setActionError(errorMessage(squashAtomCommandFailure(result), m));
       return;
     }
     if (action === "remove") setDeleteTarget(null);
   };
 
-  if (isPending && schedules.length === 0) {
+  if (isInitial) {
     return (
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 py-6 sm:px-6">
         {Array.from({ length: 4 }, (_, index) => (
@@ -590,11 +647,13 @@ function ScheduleTimeline({
     return (
       <Empty size="hero">
         <EmptyHeader>
-          <EmptyTitle>Schedules unavailable</EmptyTitle>
+          <EmptyTitle>
+            <T>Schedules unavailable</T>
+          </EmptyTitle>
           <EmptyDescription>{error}</EmptyDescription>
         </EmptyHeader>
         <Button onClick={refresh} variant="outline">
-          Try again
+          <T>Try again</T>
         </Button>
       </Empty>
     );
@@ -606,14 +665,16 @@ function ScheduleTimeline({
         <div className="mx-auto flex w-full max-w-5xl flex-col px-4 py-5 sm:px-6 sm:py-7">
           <div className="mb-6 flex flex-col gap-4 border-b border-border/70 pb-5 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <h2 className="font-heading text-xl font-semibold">Agent schedules</h2>
+              <h2 className="text-xl font-semibold">
+                <T>Agent schedules</T>
+              </h2>
               <p className="mt-1 max-w-xl text-sm text-muted-foreground">
-                Tasks run on the selected thread even when every client is closed.
+                <T>Tasks run on the selected thread even when every client is closed.</T>
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2 self-end sm:self-auto">
               <Button
-                aria-label="Refresh schedules"
+                aria-label={gt`Refresh schedules`}
                 onClick={refresh}
                 size="icon-sm"
                 variant="ghost"
@@ -622,7 +683,7 @@ function ScheduleTimeline({
               </Button>
               <Button disabled={threads.length === 0} onClick={() => setCreateOpen(true)} size="sm">
                 <PlusIcon />
-                New schedule
+                <T>New schedule</T>
               </Button>
             </div>
           </div>
@@ -640,14 +701,16 @@ function ScheduleTimeline({
                   <CalendarClockIcon />
                 </EmptyMedia>
                 <EmptyHeader>
-                  <EmptyTitle>No scheduled tasks</EmptyTitle>
+                  <EmptyTitle>
+                    <T>No scheduled tasks</T>
+                  </EmptyTitle>
                   <EmptyDescription>
-                    Schedule an agent to check something once or keep watch on an interval.
+                    <T>Schedule an agent to check something once or keep watch on an interval.</T>
                   </EmptyDescription>
                 </EmptyHeader>
                 <Button disabled={threads.length === 0} onClick={() => setCreateOpen(true)}>
                   <PlusIcon />
-                  Schedule a task
+                  <T>Schedule a task</T>
                 </Button>
               </Empty>
             </div>
@@ -663,10 +726,10 @@ function ScheduleTimeline({
                       <Icon aria-hidden className="mt-0.5 size-4 text-muted-foreground" />
                       <div>
                         <h2 className="text-sm font-semibold" id={`schedule-group-${group.key}`}>
-                          {group.title}{" "}
+                          {m(group.title)}{" "}
                           <span className="font-normal text-muted-foreground">{items.length}</span>
                         </h2>
-                        <p className="text-xs text-muted-foreground">{group.description}</p>
+                        <p className="text-xs text-muted-foreground">{m(group.description)}</p>
                       </div>
                     </div>
                     <ol className="m-0 list-none p-0">
@@ -703,23 +766,30 @@ function ScheduleTimeline({
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete this schedule?</AlertDialogTitle>
+            <AlertDialogTitle>
+              <T>Delete this schedule?</T>
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              {deleteTarget
-                ? `The task for “${deleteTarget.threadTitle}” will stop running. This cannot be undone.`
-                : "This scheduled task will stop running."}
+              {deleteTarget ? (
+                <T>
+                  The task for “<Var>{deleteTarget.threadTitle}</Var>” will stop running. This
+                  cannot be undone.
+                </T>
+              ) : (
+                <T>This scheduled task will stop running.</T>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogClose disabled={busyId !== null} render={<Button variant="outline" />}>
-              Cancel
+              <T>Cancel</T>
             </AlertDialogClose>
             <Button
               disabled={deleteTarget === null || busyId !== null}
               onClick={() => deleteTarget && void mutate(deleteTarget, "remove")}
               variant="destructive"
             >
-              {busyId ? "Deleting…" : "Delete schedule"}
+              {busyId ? <T>Deleting…</T> : <T>Delete schedule</T>}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -729,6 +799,7 @@ function ScheduleTimeline({
 }
 
 export function ScheduleTimelinePage() {
+  const gt = useGT();
   const projects = useProjects();
   const allThreads = useThreadShells();
   const [requestedProjectKey, setRequestedProjectKey] = useState<string | null>(null);
@@ -752,9 +823,11 @@ export function ScheduleTimelinePage() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
         <WorkspacePageHeader electron={isElectron} className="h-auto">
           <div className="flex w-full min-w-0 items-center py-2">
-            <WorkspaceBreadcrumb ariaLabel="Schedule breadcrumb">
+            <WorkspaceBreadcrumb ariaLabel={gt`Schedule breadcrumb`}>
               <WorkspaceBreadcrumbItem>
-                <h1>Schedules</h1>
+                <h1>
+                  <T>Schedules</T>
+                </h1>
               </WorkspaceBreadcrumbItem>
               {selectedProject ? (
                 <>
@@ -784,9 +857,11 @@ export function ScheduleTimelinePage() {
                 <CalendarClockIcon />
               </EmptyMedia>
               <EmptyHeader>
-                <EmptyTitle>No projects available</EmptyTitle>
+                <EmptyTitle>
+                  <T>No projects available</T>
+                </EmptyTitle>
                 <EmptyDescription>
-                  Connect an environment and add a project before scheduling an agent task.
+                  <T>Connect an environment and add a project before scheduling an agent task.</T>
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>

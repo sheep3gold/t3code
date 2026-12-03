@@ -8,6 +8,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadWorkflow } from "@t3tools/contracts";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   CheckCircle2Icon,
@@ -22,9 +23,10 @@ import {
   WorkflowIcon,
   XIcon,
 } from "lucide-react";
-import { useMemo, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 
 import { isElectron } from "../../env";
+import { m, type MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { useEnvironments } from "../../state/environments";
 import { useProjects, useThreadShells } from "../../state/entities";
@@ -74,11 +76,11 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 
 const STATUS_FILTERS = ["all", "running", "paused", "failed", "completed", "cancelled"] as const;
 const STATUS_LABEL: Record<EnvironmentThreadWorkflow["status"], string> = {
-  running: "Running",
-  paused: "Paused",
-  failed: "Failed",
-  completed: "Completed",
-  cancelled: "Cancelled",
+  running: msg("Running"),
+  paused: msg("Paused"),
+  failed: msg("Failed"),
+  completed: msg("Completed"),
+  cancelled: msg("Cancelled"),
 };
 const STATUS_VARIANT: Record<
   EnvironmentThreadWorkflow["status"],
@@ -105,18 +107,18 @@ function environmentProjectKey(project: EnvironmentProject): string {
   return scopedProjectKey({ environmentId: project.environmentId, projectId: project.id });
 }
 
-function formatDate(value: string | null): string {
-  if (value === null) return "Not yet";
+function formatDate(value: string | null, resolve: MessageResolver = m): string {
+  if (value === null) return resolve(msg("Not yet"));
   const date = new Date(value);
   return Number.isNaN(date.valueOf())
     ? value
     : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
-function errorMessage(error: unknown): string {
+function errorMessage(error: unknown, resolve: MessageResolver = m): string {
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
-    : "The workflow operation failed.";
+    : resolve(msg("The workflow operation failed."));
 }
 
 function ProjectPicker({
@@ -128,6 +130,7 @@ function ProjectPicker({
   readonly value: string;
   readonly onChange: (key: string) => void;
 }) {
+  const gt = useGT();
   const environments = useEnvironments().environments;
   const labels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label]),
@@ -136,15 +139,15 @@ function ProjectPicker({
   return (
     <Select value={value} onValueChange={(next) => next && onChange(next)}>
       <SelectTrigger
-        aria-label="Workflow project"
+        aria-label={gt`Workflow project`}
         size="compact"
         variant="ghost"
         className="w-auto min-w-0"
       >
         <SelectValue>
           {selected
-            ? `${selected.title} · ${labels.get(selected.environmentId) ?? "Environment"}`
-            : "Choose project"}
+            ? `${selected.title} · ${labels.get(selected.environmentId) ?? gt`Environment`}`
+            : gt`Choose project`}
         </SelectValue>
       </SelectTrigger>
       <SelectPopup align="start" alignItemWithTrigger={false}>
@@ -153,7 +156,7 @@ function ProjectPicker({
             <span className="flex min-w-0 flex-col">
               <span className="truncate">{project.title}</span>
               <span className="truncate text-xs text-muted-foreground">
-                {labels.get(project.environmentId) ?? "Environment"}
+                {labels.get(project.environmentId) ?? gt`Environment`}
               </span>
             </span>
           </SelectItem>
@@ -174,6 +177,8 @@ function CreateWorkflowDialog({
   readonly project: EnvironmentProject;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const createWorkflow = useAtomCommand(workflowEnvironment.create, { reportFailure: false });
   const [threadId, setThreadId] = useState(threads[0]?.id ?? "");
   const [name, setName] = useState("");
@@ -182,6 +187,8 @@ function CreateWorkflowDialog({
   ]);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const selectedThread = threads.find((thread) => thread.id === threadId);
+  const threadLabel = (thread: EnvironmentThreadShell) => thread.title.trim() || gt`New thread`;
 
   const updateStep = (key: string, patch: Partial<WorkflowDraftStep>) => {
     setSteps((current) => current.map((step) => (step.key === key ? { ...step, ...patch } : step)));
@@ -209,7 +216,7 @@ function CreateWorkflowDialog({
           step.dependsOn?.some((dependency) => dependency < 0 || dependency >= index),
       )
     ) {
-      setError("Choose a thread and complete the workflow name, step titles, and instructions.");
+      setError(gt`Choose a thread and complete the workflow name, step titles, and instructions.`);
       return;
     }
     setSubmitting(true);
@@ -226,7 +233,7 @@ function CreateWorkflowDialog({
     setSubmitting(false);
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result))
-        setError(errorMessage(squashAtomCommandFailure(result)));
+        setError(errorMessage(squashAtomCommandFailure(result), m));
       return;
     }
     onOpenChange(false);
@@ -235,41 +242,47 @@ function CreateWorkflowDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-2xl">
-        <form onSubmit={submit}>
+        <form className="flex min-h-0 flex-col" onSubmit={submit}>
           <DialogHeader>
-            <DialogTitle>Create workflow</DialogTitle>
+            <DialogTitle>
+              <T>Create workflow</T>
+            </DialogTitle>
             <DialogDescription>
-              Each step runs as a separate agent turn on the selected thread.
+              <T>Each step runs as a separate agent turn on the selected thread.</T>
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <label className="flex flex-col gap-1.5 text-sm font-medium">
-              Thread
+              <T>Thread</T>
               <Select value={threadId} onValueChange={(value) => value && setThreadId(value)}>
-                <SelectTrigger aria-label="Workflow thread">
-                  <SelectValue placeholder="Choose a thread" />
+                <SelectTrigger aria-label={gt`Workflow thread`}>
+                  <SelectValue placeholder={gt`Choose a thread`}>
+                    {selectedThread && threadLabel(selectedThread)}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {threads.map((thread) => (
-                    <SelectItem key={thread.id} value={thread.id}>
-                      {thread.title}
+                    <SelectItem key={thread.id} label={threadLabel(thread)} value={thread.id}>
+                      {threadLabel(thread)}
                     </SelectItem>
                   ))}
                 </SelectPopup>
               </Select>
             </label>
             <label className="flex flex-col gap-1.5 text-sm font-medium">
-              Workflow name
+              <T>Workflow name</T>
               <Input
                 maxLength={120}
                 value={name}
                 onChange={(event) => setName(event.currentTarget.value)}
-                placeholder="Ship release"
+                placeholder={gt`Ship release`}
               />
             </label>
             <div className="flex flex-col gap-3">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-medium">Steps</span>
+                <span className="text-sm font-medium">
+                  <T>Steps</T>
+                </span>
                 <Button
                   disabled={steps.length >= 20}
                   onClick={() =>
@@ -282,27 +295,29 @@ function CreateWorkflowDialog({
                   type="button"
                   variant="outline"
                 >
-                  <PlusIcon /> Add step
+                  <PlusIcon /> <T>Add step</T>
                 </Button>
               </div>
               {steps.map((step, index) => (
                 <fieldset className="rounded-lg border border-border/70 p-3" key={step.key}>
                   <legend className="px-1 text-xs font-medium text-muted-foreground">
-                    Step {index + 1}
+                    <T>
+                      Step <Var>{index + 1}</Var>
+                    </T>
                   </legend>
                   <div className="flex flex-col gap-3">
                     <div className="flex items-center gap-2">
                       <Input
-                        aria-label={`Step ${index + 1} title`}
+                        aria-label={gt`Step ${{ step: index + 1 }} title`}
                         maxLength={120}
                         onChange={(event) =>
                           updateStep(step.key, { title: event.currentTarget.value })
                         }
-                        placeholder="Implement"
+                        placeholder={gt`Implement`}
                         value={step.title}
                       />
                       <Button
-                        aria-label={`Remove step ${index + 1}`}
+                        aria-label={gt`Remove step ${{ step: index + 1 }}`}
                         disabled={steps.length === 1}
                         onClick={() =>
                           setSteps((current) =>
@@ -317,22 +332,22 @@ function CreateWorkflowDialog({
                       </Button>
                     </div>
                     <Input
-                      aria-label={`Step ${index + 1} dependencies`}
+                      aria-label={gt`Step ${{ step: index + 1 }} dependencies`}
                       onChange={(event) =>
                         updateStep(step.key, { dependsOn: event.currentTarget.value })
                       }
                       placeholder={
-                        index === 0 ? "No dependencies" : "Depends on steps: 1, 2 or none"
+                        index === 0 ? gt`No dependencies` : gt`Depends on steps: 1, 2 or none`
                       }
                       value={step.dependsOn}
                     />
                     <Textarea
-                      aria-label={`Step ${index + 1} instructions`}
+                      aria-label={gt`Step ${{ step: index + 1 }} instructions`}
                       maxLength={10_000}
                       onChange={(event) =>
                         updateStep(step.key, { prompt: event.currentTarget.value })
                       }
-                      placeholder="Implement the approved change and run targeted tests."
+                      placeholder={gt`Implement the approved change and run targeted tests.`}
                       size="sm"
                       value={step.prompt}
                     />
@@ -344,10 +359,10 @@ function CreateWorkflowDialog({
           </DialogPanel>
           <DialogFooter>
             <DialogClose disabled={submitting} render={<Button variant="outline" />}>
-              Cancel
+              <T>Cancel</T>
             </DialogClose>
             <Button disabled={submitting || threads.length === 0} type="submit">
-              {submitting ? "Creating…" : "Create workflow"}
+              {submitting ? <T>Creating…</T> : <T>Create workflow</T>}
             </Button>
           </DialogFooter>
         </form>
@@ -369,28 +384,32 @@ function WorkflowList({
   readonly onCreate: () => void;
   readonly refresh: () => void;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<WorkflowStatusFilter>("all");
-  const filtered = useMemo(
-    () => filterAndSortWorkflows(workflows, query, status),
-    [workflows, query, status],
-  );
+  const filtered = filterAndSortWorkflows(workflows, query, status);
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted/16 md:max-w-80 md:border-r md:border-border/70 lg:max-w-96">
       <div className="flex shrink-0 flex-col gap-2 border-b border-border/70 p-3">
         <div className="flex items-center gap-2">
           <Input
-            aria-label="Search workflows"
+            aria-label={gt`Search workflows`}
             onChange={(event) => setQuery(event.currentTarget.value)}
-            placeholder="Search workflows"
+            placeholder={gt`Search workflows`}
             size="compact"
             type="search"
             value={query}
           />
-          <Button aria-label="Refresh workflows" onClick={refresh} size="icon-sm" variant="ghost">
+          <Button
+            aria-label={gt`Refresh workflows`}
+            onClick={refresh}
+            size="icon-sm"
+            variant="ghost"
+          >
             <RefreshCwIcon />
           </Button>
-          <Button aria-label="Create workflow" onClick={onCreate} size="icon-sm">
+          <Button aria-label={gt`Create workflow`} onClick={onCreate} size="icon-sm">
             <PlusIcon />
           </Button>
         </div>
@@ -398,13 +417,15 @@ function WorkflowList({
           value={status}
           onValueChange={(value) => value && setStatus(value as WorkflowStatusFilter)}
         >
-          <SelectTrigger aria-label="Filter workflow status" size="compact">
-            <SelectValue />
+          <SelectTrigger aria-label={gt`Filter workflow status`} size="compact">
+            <SelectValue>
+              {status === "all" ? <T>All statuses</T> : m(STATUS_LABEL[status])}
+            </SelectValue>
           </SelectTrigger>
           <SelectPopup>
             {STATUS_FILTERS.map((value) => (
               <SelectItem key={value} value={value}>
-                {value === "all" ? "All statuses" : STATUS_LABEL[value]}
+                {value === "all" ? <T>All statuses</T> : m(STATUS_LABEL[value])}
               </SelectItem>
             ))}
           </SelectPopup>
@@ -417,23 +438,27 @@ function WorkflowList({
               <WorkflowIcon />
             </EmptyMedia>
             <EmptyHeader>
-              <EmptyTitle>{workflows.length === 0 ? "No workflows yet" : "No matches"}</EmptyTitle>
+              <EmptyTitle>
+                {workflows.length === 0 ? <T>No workflows yet</T> : <T>No matches</T>}
+              </EmptyTitle>
               <EmptyDescription>
-                {workflows.length === 0
-                  ? "Create a workflow to run durable agent steps."
-                  : "Try another search or status."}
+                {workflows.length === 0 ? (
+                  <T>Create a workflow to run durable agent steps.</T>
+                ) : (
+                  <T>Try another search or status.</T>
+                )}
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (
-          <div className="flex flex-col gap-1 p-2" role="listbox" aria-label="Workflows">
+          <div className="flex flex-col gap-1 p-2" role="listbox" aria-label={gt`Workflows`}>
             {filtered.map((workflow) => {
               const progress = workflowProgress(workflow);
               return (
                 <button
                   aria-selected={workflow.id === selectedId}
                   className={cn(
-                    "flex min-w-0 cursor-pointer flex-col gap-2 rounded-lg px-3 py-2.5 text-left outline-none ring-ring transition-colors hover:bg-accent focus-visible:ring-2",
+                    "flex min-w-0 cursor-pointer flex-col gap-2 rounded-lg px-3 py-2.5 text-left outline-none ring-ring transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset",
                     workflow.id === selectedId && "bg-accent text-accent-foreground",
                   )}
                   key={workflow.id}
@@ -444,7 +469,7 @@ function WorkflowList({
                   <span className="flex w-full min-w-0 items-center justify-between gap-2">
                     <span className="truncate text-sm font-medium">{workflow.name}</span>
                     <Badge size="sm" variant={STATUS_VARIANT[workflow.status]}>
-                      {STATUS_LABEL[workflow.status]}
+                      {m(STATUS_LABEL[workflow.status])}
                     </Badge>
                   </span>
                   <span className="truncate text-xs text-muted-foreground">
@@ -452,7 +477,9 @@ function WorkflowList({
                   </span>
                   <span className="flex items-center gap-2 text-xs text-muted-foreground">
                     <span>
-                      {progress.completed}/{progress.total} steps
+                      <T>
+                        <Var>{progress.completed}</Var>/<Var>{progress.total}</Var> steps
+                      </T>
                     </span>
                     <span className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
                       <span
@@ -510,6 +537,8 @@ function WorkflowInspector({
   readonly onAction: (action: "pause" | "resume" | "retry" | "restart", fromStep?: number) => void;
   readonly onCancel: () => void;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const progress = workflowProgress(workflow);
   const restartable = new Set(restartableWorkflowSteps(workflow));
   const allowRestart =
@@ -519,7 +548,7 @@ function WorkflowInspector({
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <div className="flex shrink-0 items-center gap-2 border-b border-border/70 px-4 py-3 md:hidden">
-        <Button aria-label="Back to workflows" onClick={onBack} size="icon-sm" variant="ghost">
+        <Button aria-label={gt`Back to workflows`} onClick={onBack} size="icon-sm" variant="ghost">
           <ArrowLeftIcon />
         </Button>
         <span className="truncate text-sm font-medium">{workflow.name}</span>
@@ -529,16 +558,21 @@ function WorkflowInspector({
           <header className="flex flex-col gap-4 border-b border-border/70 pb-5 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-heading text-xl font-semibold">{workflow.name}</h2>
+                <h2 className="text-xl font-semibold">{workflow.name}</h2>
                 <Badge variant={STATUS_VARIANT[workflow.status]}>
-                  {STATUS_LABEL[workflow.status]}
+                  {m(STATUS_LABEL[workflow.status])}
                 </Badge>
               </div>
               <p className="mt-1 text-sm text-muted-foreground">
-                {workflow.threadTitle} · {progress.completed}/{progress.total} steps complete
+                <T>
+                  <Var>{workflow.threadTitle}</Var> · <Var>{progress.completed}</Var>/
+                  <Var>{progress.total}</Var> steps complete
+                </T>
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Updated {formatDate(workflow.updatedAt)}
+                <T>
+                  Updated <Var>{formatDate(workflow.updatedAt, m)}</Var>
+                </T>
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2 self-end sm:self-auto">
@@ -549,24 +583,24 @@ function WorkflowInspector({
                   size="sm"
                   variant="outline"
                 >
-                  <PauseIcon /> Pause
+                  <PauseIcon /> <T>Pause</T>
                 </Button>
               ) : null}
               {workflow.status === "paused" ? (
                 <Button disabled={busy} onClick={() => onAction("resume")} size="sm">
-                  <PlayIcon /> Resume
+                  <PlayIcon /> <T>Resume</T>
                 </Button>
               ) : null}
               {workflow.status === "failed" ? (
                 <Button disabled={busy} onClick={() => onAction("retry")} size="sm">
-                  <RotateCcwIcon /> Retry step
+                  <RotateCcwIcon /> <T>Retry step</T>
                 </Button>
               ) : null}
               {workflow.status === "running" ||
               workflow.status === "paused" ||
               workflow.status === "failed" ? (
                 <Button
-                  aria-label="Cancel workflow"
+                  aria-label={gt`Cancel workflow`}
                   disabled={busy}
                   onClick={onCancel}
                   size="icon-sm"
@@ -577,89 +611,110 @@ function WorkflowInspector({
               ) : null}
             </div>
           </header>
-          <ol className="m-0 flex list-none flex-col p-0" aria-label="Workflow steps">
-            {workflow.steps.map((step, index) => (
-              <li
-                className="relative grid grid-cols-[1.5rem_minmax(0,1fr)] gap-3 pb-5 last:pb-0"
-                key={step.index}
-              >
-                {index < workflow.steps.length - 1 ? (
-                  <span aria-hidden className="absolute top-6 bottom-0 left-3 w-px bg-border" />
-                ) : null}
-                <span className="relative z-10 flex size-6 items-center justify-center rounded-full border border-border bg-background">
-                  <StepIcon status={step.status} />
-                </span>
-                <article className="min-w-0 rounded-xl border border-border/70 bg-card px-4 py-3 shadow-xs/5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm font-semibold">
-                          {index + 1}. {step.title}
-                        </h3>
-                        <Badge
-                          size="sm"
-                          variant={
-                            step.status === "failed"
-                              ? "error"
-                              : step.status === "completed"
-                                ? "success"
-                                : step.status === "running"
-                                  ? "info"
-                                  : "outline"
-                          }
-                        >
-                          {step.status}
-                        </Badge>
-                        {step.attempt > 1 ? (
-                          <Badge size="sm" variant="warning">
-                            Attempt {step.attempt}
-                          </Badge>
-                        ) : null}
-                      </div>
-                      <p className="mt-2 whitespace-pre-wrap text-sm leading-5 text-secondary-label">
-                        {step.prompt}
-                      </p>
-                      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                        <span>
-                          {step.dependsOn.length === 0
-                            ? "No dependencies"
-                            : `Depends on ${step.dependsOn.map((dependency) => `step ${dependency + 1}`).join(", ")}`}
-                        </span>
-                        {step.branch ? <span className="font-mono">{step.branch}</span> : null}
-                      </div>
-                    </div>
-                    {allowRestart && restartable.has(index + 1) ? (
-                      <Button
-                        aria-label={`Restart from step ${index + 1}`}
-                        disabled={busy}
-                        onClick={() => onAction("restart", index + 1)}
-                        size="icon-sm"
-                        variant="ghost"
-                      >
-                        <RotateCcwIcon />
-                      </Button>
-                    ) : null}
-                  </div>
-                  {step.result ? (
-                    <div
-                      className={cn(
-                        "mt-3 rounded-lg border px-3 py-2 text-sm",
-                        step.status === "failed"
-                          ? "border-destructive/30 bg-destructive/8 text-destructive-foreground"
-                          : "border-border/70 bg-muted/20 text-secondary-label",
-                      )}
-                    >
-                      <span className="font-medium text-foreground">Result: </span>
-                      {step.result}
-                    </div>
+          <ol className="m-0 flex list-none flex-col p-0" aria-label={gt`Workflow steps`}>
+            {workflow.steps.map((step, index) => {
+              const dependsOn = step.dependsOn
+                .map((dependency) => gt`step ${{ number: dependency + 1 }}`)
+                .join(", ");
+              return (
+                <li
+                  className="relative grid grid-cols-[1.5rem_minmax(0,1fr)] gap-3 pb-5 last:pb-0"
+                  key={step.index}
+                >
+                  {index < workflow.steps.length - 1 ? (
+                    <span aria-hidden className="absolute top-6 bottom-0 left-3 w-px bg-border" />
                   ) : null}
-                  <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                    <span>Started {formatDate(step.startedAt)}</span>
-                    <span>Finished {formatDate(step.completedAt)}</span>
-                  </div>
-                </article>
-              </li>
-            ))}
+                  <span className="relative z-10 flex size-6 items-center justify-center rounded-full border border-border bg-background">
+                    <StepIcon status={step.status} />
+                  </span>
+                  <article className="min-w-0 rounded-xl border border-border/70 bg-card px-4 py-3 shadow-xs/5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-semibold">
+                            {index + 1}. {step.title}
+                          </h3>
+                          <Badge
+                            size="sm"
+                            variant={
+                              step.status === "failed"
+                                ? "error"
+                                : step.status === "completed"
+                                  ? "success"
+                                  : step.status === "running"
+                                    ? "info"
+                                    : "outline"
+                            }
+                          >
+                            {step.status}
+                          </Badge>
+                          {step.attempt > 1 ? (
+                            <Badge size="sm" variant="warning">
+                              <T>
+                                Attempt <Var>{step.attempt}</Var>
+                              </T>
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <p className="mt-2 whitespace-pre-wrap text-sm leading-5 text-secondary-label">
+                          {step.prompt}
+                        </p>
+                        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                          <span>
+                            {step.dependsOn.length === 0 ? (
+                              <T>No dependencies</T>
+                            ) : (
+                              <T>
+                                Depends on <Var>{dependsOn}</Var>
+                              </T>
+                            )}
+                          </span>
+                          {step.branch ? <span className="font-mono">{step.branch}</span> : null}
+                        </div>
+                      </div>
+                      {allowRestart && restartable.has(index + 1) ? (
+                        <Button
+                          aria-label={gt`Restart from step ${{ step: index + 1 }}`}
+                          disabled={busy}
+                          onClick={() => onAction("restart", index + 1)}
+                          size="icon-sm"
+                          variant="ghost"
+                        >
+                          <RotateCcwIcon />
+                        </Button>
+                      ) : null}
+                    </div>
+                    {step.result ? (
+                      <div
+                        className={cn(
+                          "mt-3 rounded-lg border px-3 py-2 text-sm",
+                          step.status === "failed"
+                            ? "border-destructive/30 bg-destructive/8 text-destructive-foreground"
+                            : "border-border/70 bg-muted/20 text-secondary-label",
+                        )}
+                      >
+                        <span className="font-medium text-foreground">
+                          <T>Result:</T>{" "}
+                        </span>
+                        {step.result}
+                      </div>
+                    ) : null}
+                    <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                      <span>
+                        <T>
+                          Started <Var>{formatDate(step.startedAt, m)}</Var>
+                        </T>
+                      </span>
+                      <span>
+                        <T>
+                          Finished <Var>{formatDate(step.completedAt, m)}</Var>
+                        </T>
+                      </span>
+                    </div>
+                  </article>
+                </li>
+              );
+            })}
           </ol>
         </div>
       </ScrollArea>
@@ -674,7 +729,9 @@ function ProjectWorkflows({
   readonly project: EnvironmentProject;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
 }) {
-  const { workflows, error, isPending, refresh } = useWorkflows(project.environmentId, project.id);
+  const { workflows, error, isInitial, refresh } = useWorkflows(project.environmentId, project.id);
+  const gt = useGT();
+  const m = useMessages();
   const pause = useAtomCommand(workflowEnvironment.pause, { reportFailure: false });
   const resume = useAtomCommand(workflowEnvironment.resume, { reportFailure: false });
   const retry = useAtomCommand(workflowEnvironment.retry, { reportFailure: false });
@@ -714,17 +771,17 @@ function ProjectWorkflows({
               : await cancel(target);
     setBusy(false);
     if (result === null) {
-      setActionError("Choose a workflow step to restart from.");
+      setActionError(gt`Choose a workflow step to restart from.`);
       return;
     }
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      setActionError(errorMessage(squashAtomCommandFailure(result)));
+      setActionError(errorMessage(squashAtomCommandFailure(result), m));
       return;
     }
     if (action === "cancel") setCancelTarget(null);
   };
 
-  if (isPending && workflows.length === 0)
+  if (isInitial)
     return (
       <div className="flex flex-1 gap-4 p-4">
         <Skeleton className="w-80" shape="card" />
@@ -735,11 +792,13 @@ function ProjectWorkflows({
     return (
       <Empty size="hero">
         <EmptyHeader>
-          <EmptyTitle>Workflows unavailable</EmptyTitle>
+          <EmptyTitle>
+            <T>Workflows unavailable</T>
+          </EmptyTitle>
           <EmptyDescription>{error}</EmptyDescription>
         </EmptyHeader>
         <Button onClick={refresh} variant="outline">
-          Try again
+          <T>Try again</T>
         </Button>
       </Empty>
     );
@@ -780,9 +839,11 @@ function ProjectWorkflows({
               <WorkflowIcon />
             </EmptyMedia>
             <EmptyHeader>
-              <EmptyTitle>Select a workflow</EmptyTitle>
+              <EmptyTitle>
+                <T>Select a workflow</T>
+              </EmptyTitle>
               <EmptyDescription>
-                Choose a workflow to inspect its durable steps and results.
+                <T>Choose a workflow to inspect its durable steps and results.</T>
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -801,21 +862,23 @@ function ProjectWorkflows({
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Cancel this workflow?</AlertDialogTitle>
+            <AlertDialogTitle>
+              <T>Cancel this workflow?</T>
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              Completed step results remain readable, but pending steps will not run.
+              <T>Completed step results remain readable, but pending steps will not run.</T>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogClose disabled={busy} render={<Button variant="outline" />}>
-              Keep workflow
+              <T>Keep workflow</T>
             </AlertDialogClose>
             <Button
               disabled={busy || cancelTarget === null}
               onClick={() => cancelTarget && void act(cancelTarget, "cancel")}
               variant="destructive"
             >
-              {busy ? "Cancelling…" : "Cancel workflow"}
+              {busy ? <T>Cancelling…</T> : <T>Cancel workflow</T>}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -825,6 +888,7 @@ function ProjectWorkflows({
 }
 
 export function WorkflowManagementPage() {
+  const gt = useGT();
   const projects = useProjects();
   const allThreads = useThreadShells();
   const [requestedProjectKey, setRequestedProjectKey] = useState<string | null>(null);
@@ -847,9 +911,11 @@ export function WorkflowManagementPage() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
         <WorkspacePageHeader electron={isElectron} className="h-auto">
           <div className="flex w-full min-w-0 items-center py-2">
-            <WorkspaceBreadcrumb ariaLabel="Workflow breadcrumb">
+            <WorkspaceBreadcrumb ariaLabel={gt`Workflow breadcrumb`}>
               <WorkspaceBreadcrumbItem>
-                <h1>Workflows</h1>
+                <h1>
+                  <T>Workflow admin</T>
+                </h1>
               </WorkspaceBreadcrumbItem>
               {selectedProject ? (
                 <>
@@ -879,9 +945,11 @@ export function WorkflowManagementPage() {
                 <WorkflowIcon />
               </EmptyMedia>
               <EmptyHeader>
-                <EmptyTitle>No projects available</EmptyTitle>
+                <EmptyTitle>
+                  <T>No projects available</T>
+                </EmptyTitle>
                 <EmptyDescription>
-                  Connect an environment and add a project before creating workflows.
+                  <T>Connect an environment and add a project before creating workflows.</T>
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>

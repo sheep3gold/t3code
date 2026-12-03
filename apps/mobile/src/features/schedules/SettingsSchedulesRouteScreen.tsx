@@ -7,11 +7,13 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadSchedule } from "@t3tools/contracts";
+import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { m, type MessageResolver } from "../../i18n/messages";
 import { useThreadShells } from "../../state/entities";
 import { scheduleEnvironment, useSchedules } from "../../state/schedules";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -26,11 +28,11 @@ function formatDate(value: string): string {
   return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
 }
 
-function formatInterval(seconds: number | null): string {
-  if (!seconds) return "Repeats";
-  if (seconds % 86_400 === 0) return `Every ${seconds / 86_400}d`;
-  if (seconds % 3_600 === 0) return `Every ${seconds / 3_600}h`;
-  return `Every ${Math.round(seconds / 60)}m`;
+function formatInterval(seconds: number | null, resolve: MessageResolver = m): string {
+  if (!seconds) return resolve(msg("Repeats"));
+  if (seconds % 86_400 === 0) return resolve(msg`Every ${{ days: seconds / 86_400 }}d`);
+  if (seconds % 3_600 === 0) return resolve(msg`Every ${{ hours: seconds / 3_600 }}h`);
+  return resolve(msg`Every ${{ minutes: Math.round(seconds / 60) }}m`);
 }
 
 function defaultTimezone(): string {
@@ -40,11 +42,12 @@ function defaultTimezone(): string {
 
 function mutationMessage(result: unknown): string {
   if (result instanceof Error && result.message.trim()) return result.message;
-  return "The schedule operation failed.";
+  return m(msg("The schedule operation failed."));
 }
 
 export function SettingsSchedulesRouteScreen() {
   const environmentMenu = useSettingsEnvironmentMenu();
+  const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const projectGroup = projectGroups.find((group) => group.key === selectedProjectKey);
   const project = projectGroup?.members
@@ -70,10 +73,10 @@ export function SettingsSchedulesRouteScreen() {
 
   if (!project) {
     return (
-      <SettingsScreen title="Schedules" menus={[environmentMenu]}>
+      <SettingsScreen title={gt`Schedules`} menus={[environmentMenu]}>
         <View className="flex-1 items-center justify-center px-8">
           <Text className="text-center text-base text-foreground-muted">
-            Select a project to manage its scheduled agent tasks.
+            <T>Select a project to manage its scheduled agent tasks.</T>
           </Text>
         </View>
       </SettingsScreen>
@@ -91,7 +94,9 @@ function ProjectSchedules({
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
 }) {
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { schedules, error, isPending, refresh } = useSchedules(project.environmentId, project.id);
+  const gt = useGT();
+  const m = useMessages();
+  const { schedules, error, isInitial, refresh } = useSchedules(project.environmentId, project.id);
   const pause = useAtomCommand(scheduleEnvironment.pause, { reportFailure: false });
   const resume = useAtomCommand(scheduleEnvironment.resume, { reportFailure: false });
   const remove = useAtomCommand(scheduleEnvironment.remove, { reportFailure: false });
@@ -115,12 +120,12 @@ function ProjectSchedules({
           : await remove(target);
     setBusyId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      Alert.alert("Schedule operation failed", mutationMessage(squashAtomCommandFailure(result)));
+      Alert.alert(gt`Schedule operation failed`, mutationMessage(squashAtomCommandFailure(result)));
     }
   };
 
   return (
-    <SettingsScreen title="Schedules" menus={[environmentMenu]}>
+    <SettingsScreen title={gt`Schedules`} menus={[environmentMenu]}>
       <ScrollView
         className="flex-1 bg-sheet"
         contentInsetAdjustmentBehavior="automatic"
@@ -133,7 +138,9 @@ function ProjectSchedules({
           onPress={() => setCreateOpen(true)}
         >
           <SymbolView name="plus" size={16} tintColorClassName="accent-foreground" />
-          <Text className="font-t3-semibold text-accent-foreground">New schedule</Text>
+          <Text className="font-t3-semibold text-accent-foreground">
+            <T>New schedule</T>
+          </Text>
         </Pressable>
         <SettingsSection title={project.title}>
           {schedules.map((schedule) => (
@@ -147,13 +154,13 @@ function ProjectSchedules({
                   <Text className="text-sm text-foreground-muted">{schedule.prompt}</Text>
                   <Text className="text-xs text-foreground-muted">
                     {schedule.status === "paused"
-                      ? "Paused"
+                      ? gt({ context: "schedule status" })`Paused`
                       : schedule.status === "completed"
-                        ? "Completed"
+                        ? gt({ context: "schedule status" })`Completed`
                         : schedule.scheduleKind === "interval"
-                          ? formatInterval(schedule.intervalSeconds)
+                          ? formatInterval(schedule.intervalSeconds, m)
                           : schedule.scheduleKind === "cron"
-                            ? `Cron ${schedule.cronExpression} · ${schedule.timezone}`
+                            ? gt`Cron ${{ expression: schedule.cronExpression }} · ${{ timezone: schedule.timezone }}`
                             : formatDate(schedule.nextRunAt)}
                   </Text>
                 </View>
@@ -161,19 +168,30 @@ function ProjectSchedules({
               </View>
               <View className="flex-row justify-end gap-2">
                 {schedule.status === "active" ? (
-                  <Action label="Pause" onPress={() => void mutate(schedule, "pause")} />
+                  <Action
+                    label={gt({ context: "verb, pauses a schedule" })`Pause`}
+                    onPress={() => void mutate(schedule, "pause")}
+                  />
                 ) : null}
                 {schedule.status === "paused" ? (
-                  <Action label="Resume" onPress={() => void mutate(schedule, "resume")} />
+                  <Action
+                    label={gt({ context: "verb, resumes a paused schedule" })`Resume`}
+                    onPress={() => void mutate(schedule, "resume")}
+                  />
                 ) : null}
                 <Action
                   destructive
-                  label="Delete"
+                  label={gt({ context: "verb, deletes a schedule" })`Delete`}
                   onPress={() =>
-                    Alert.alert("Delete schedule?", "This task will stop running.", [
-                      { text: "Keep", style: "cancel" },
+                    Alert.alert(gt`Delete schedule?`, gt`This task will stop running.`, [
                       {
-                        text: "Delete",
+                        text: gt({
+                          context: "verb, keeps the schedule instead of deleting it",
+                        })`Keep`,
+                        style: "cancel",
+                      },
+                      {
+                        text: gt({ context: "verb, deletes a schedule" })`Delete`,
                         style: "destructive",
                         onPress: () => void mutate(schedule, "remove"),
                       },
@@ -184,25 +202,31 @@ function ProjectSchedules({
             </View>
           ))}
         </SettingsSection>
-        {isPending && schedules.length === 0 ? (
-          <ActivityIndicator accessibilityLabel="Loading schedules" />
-        ) : null}
+        {isInitial ? <ActivityIndicator accessibilityLabel={gt`Loading schedules`} /> : null}
         {error ? (
           <Pressable
             accessibilityRole="button"
             className="rounded-xl bg-grouped-card p-4"
             onPress={refresh}
           >
-            <Text className="font-t3-semibold text-foreground">Schedules unavailable</Text>
-            <Text className="mt-1 text-sm text-foreground-muted">{error} Tap to retry.</Text>
+            <Text className="font-t3-semibold text-foreground">
+              <T>Schedules unavailable</T>
+            </Text>
+            <Text className="mt-1 text-sm text-foreground-muted">
+              <T>
+                <Var>{error}</Var> Tap to retry.
+              </T>
+            </Text>
           </Pressable>
         ) : null}
-        {!isPending && !error && schedules.length === 0 ? (
+        {!isInitial && !error && schedules.length === 0 ? (
           <View className="items-center gap-2 px-8 py-16">
             <SymbolView name="clock" size={30} tintColorClassName="accent-icon" />
-            <Text className="font-t3-semibold text-foreground">No scheduled tasks</Text>
+            <Text className="font-t3-semibold text-foreground">
+              <T>No scheduled tasks</T>
+            </Text>
             <Text className="text-center text-sm text-foreground-muted">
-              Create a one-time or recurring task for this project.
+              <T>Create a one-time or recurring task for this project.</T>
             </Text>
           </View>
         ) : null}
@@ -254,6 +278,7 @@ function CreateScheduleModal({
   readonly project: EnvironmentProject;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
 }) {
+  const gt = useGT();
   const create = useAtomCommand(scheduleEnvironment.create, { reportFailure: false });
   const [threadId, setThreadId] = useState<EnvironmentThreadShell["id"] | null>(
     threads[0]?.id ?? null,
@@ -267,12 +292,12 @@ function CreateScheduleModal({
   const [submitting, setSubmitting] = useState(false);
   const submit = async () => {
     if (!threadId || !prompt.trim()) {
-      Alert.alert("Complete the schedule", "Choose a thread and enter a task.");
+      Alert.alert(gt`Complete the schedule`, gt`Choose a thread and enter a task.`);
       return;
     }
     const value = Number(minutes);
     if (mode !== "cron" && (!Number.isInteger(value) || value < 1)) {
-      Alert.alert("Complete the schedule", "Use a whole number of minutes.");
+      Alert.alert(gt`Complete the schedule`, gt`Use a whole number of minutes.`);
       return;
     }
     const normalizedCron = cronExpression.trim().replace(/\s+/g, " ");
@@ -285,8 +310,8 @@ function CreateScheduleModal({
         normalizedSkipDates.some((date) => !/^\d{4}-\d{2}-\d{2}$/.test(date)))
     ) {
       Alert.alert(
-        "Complete the schedule",
-        "Use a five-field cron expression, an IANA timezone, and YYYY-MM-DD skip dates.",
+        gt`Complete the schedule`,
+        gt`Use a five-field cron expression, an IANA timezone, and YYYY-MM-DD skip dates.`,
       );
       return;
     }
@@ -311,7 +336,10 @@ function CreateScheduleModal({
     setSubmitting(false);
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result))
-        Alert.alert("Could not create schedule", mutationMessage(squashAtomCommandFailure(result)));
+        Alert.alert(
+          gt`Could not create schedule`,
+          mutationMessage(squashAtomCommandFailure(result)),
+        );
       return;
     }
     onClose();
@@ -323,13 +351,13 @@ function CreateScheduleModal({
       presentationStyle="pageSheet"
       visible={open}
     >
-      <SettingsScreen title="New schedule">
+      <SettingsScreen title={gt`New schedule`}>
         <ScrollView
           className="flex-1 bg-sheet"
           contentInsetAdjustmentBehavior="automatic"
           contentContainerClassName="gap-5 px-5 py-5"
         >
-          <SettingsSection title="Thread">
+          <SettingsSection title={gt({ context: "a conversation with an agent" })`Thread`}>
             {threads.map((thread) => (
               <SettingsRow
                 key={thread.id}
@@ -340,11 +368,13 @@ function CreateScheduleModal({
             ))}
           </SettingsSection>
           <View className="gap-2">
-            <Text className="font-t3-semibold text-foreground">Task</Text>
+            <Text className="font-t3-semibold text-foreground">
+              <T>Task</T>
+            </Text>
             <TextInput
               multiline
               className="min-h-28 rounded-xl bg-grouped-card px-4 py-3 text-foreground"
-              placeholder="Describe what the agent should do."
+              placeholder={gt`Describe what the agent should do.`}
               placeholderTextColorClassName="foreground-muted"
               value={prompt}
               onChangeText={setPrompt}
@@ -352,19 +382,24 @@ function CreateScheduleModal({
           </View>
           <View className="flex-row flex-wrap gap-2">
             <Action
-              label={mode === "once" ? "✓ Run once" : "Run once"}
+              label={mode === "once" ? gt`✓ Run once` : gt`Run once`}
               onPress={() => setMode("once")}
             />
             <Action
-              label={mode === "interval" ? "✓ Repeat" : "Repeat"}
+              label={mode === "interval" ? gt`✓ Repeat` : gt`Repeat`}
               onPress={() => setMode("interval")}
             />
-            <Action label={mode === "cron" ? "✓ Cron" : "Cron"} onPress={() => setMode("cron")} />
+            <Action
+              label={mode === "cron" ? gt`✓ Cron` : gt`Cron`}
+              onPress={() => setMode("cron")}
+            />
           </View>
           {mode === "cron" ? (
             <View className="gap-4">
               <View className="gap-2">
-                <Text className="font-t3-semibold text-foreground">Cron expression</Text>
+                <Text className="font-t3-semibold text-foreground">
+                  <T>Cron expression</T>
+                </Text>
                 <TextInput
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -375,23 +410,27 @@ function CreateScheduleModal({
                   onChangeText={setCronExpression}
                 />
                 <Text className="text-xs text-foreground-muted">
-                  Minute, hour, day of month, month, weekday.
+                  <T>Minute, hour, day of month, month, weekday.</T>
                 </Text>
               </View>
               <View className="gap-2">
-                <Text className="font-t3-semibold text-foreground">Timezone</Text>
+                <Text className="font-t3-semibold text-foreground">
+                  <T>Timezone</T>
+                </Text>
                 <TextInput
                   autoCapitalize="none"
                   autoCorrect={false}
                   className="rounded-xl bg-grouped-card px-4 py-3 text-foreground"
-                  placeholder="Asia/Shanghai"
+                  placeholder={gt`Asia/Shanghai`}
                   placeholderTextColorClassName="foreground-muted"
                   value={timezone}
                   onChangeText={setTimezone}
                 />
               </View>
               <View className="gap-2">
-                <Text className="font-t3-semibold text-foreground">Skip dates</Text>
+                <Text className="font-t3-semibold text-foreground">
+                  <T>Skip dates</T>
+                </Text>
                 <TextInput
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -406,7 +445,7 @@ function CreateScheduleModal({
           ) : (
             <View className="gap-2">
               <Text className="font-t3-semibold text-foreground">
-                {mode === "once" ? "Run after (minutes)" : "Repeat every (minutes)"}
+                {mode === "once" ? gt`Run after (minutes)` : gt`Repeat every (minutes)`}
               </Text>
               <TextInput
                 keyboardType="number-pad"
@@ -423,7 +462,7 @@ function CreateScheduleModal({
             onPress={() => void submit()}
           >
             <Text className="font-t3-semibold text-accent-foreground">
-              {submitting ? "Creating…" : "Create schedule"}
+              {submitting ? gt`Creating…` : gt`Create schedule`}
             </Text>
           </Pressable>
           <Pressable
@@ -431,7 +470,9 @@ function CreateScheduleModal({
             className="items-center px-4 py-3"
             onPress={onClose}
           >
-            <Text className="font-t3-semibold text-foreground-muted">Cancel</Text>
+            <Text className="font-t3-semibold text-foreground-muted">
+              <T>Cancel</T>
+            </Text>
           </Pressable>
         </ScrollView>
       </SettingsScreen>

@@ -5,6 +5,7 @@ import {
   CalendarClockIcon,
   ChartNoAxesColumnIcon,
   LibraryBigIcon,
+  ListTreeIcon,
   SettingsIcon,
   WorkflowIcon,
 } from "lucide-react";
@@ -287,6 +288,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/workflows" });
   };
 
+  const handleWorkflowAdminClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/workflow-admin" });
+  };
+
   const handleMemoryClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/memory" });
@@ -343,6 +349,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             icon={<WorkflowIcon />}
             label={gt`Workflows`}
             onClick={handleWorkflowsClick}
+          />
+          <SidebarUtilityItem
+            icon={<ListTreeIcon />}
+            label={gt`Workflow admin`}
+            onClick={handleWorkflowAdminClick}
           />
           <SidebarUtilityItem icon={<BrainIcon />} label={gt`Memory`} onClick={handleMemoryClick} />
           <SidebarUtilityItem

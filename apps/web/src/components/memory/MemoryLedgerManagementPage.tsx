@@ -7,6 +7,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentAgentMemory, EnvironmentThreadLedgerSnapshot } from "@t3tools/contracts";
+import { msg, T, useGT } from "gt-react";
 import {
   BookOpenIcon,
   BrainIcon,
@@ -15,9 +16,10 @@ import {
   SaveIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import { m } from "../../i18n/messages";
 import { useEnvironments } from "../../state/environments";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { memoryLedgerEnvironment, useLedger, useMemories } from "../../state/memoryLedger";
@@ -43,7 +45,9 @@ function projectKey(project: EnvironmentProject): string {
 
 function failureMessage(result: unknown): string {
   const error = squashAtomCommandFailure(result as never);
-  return error instanceof Error && error.message.trim() ? error.message : "The operation failed.";
+  return error instanceof Error && error.message.trim()
+    ? error.message
+    : m(msg("The operation failed."));
 }
 
 function ProjectPicker({
@@ -55,6 +59,7 @@ function ProjectPicker({
   readonly value: string;
   readonly onChange: (value: string) => void;
 }) {
+  const gt = useGT();
   const environments = useEnvironments().environments;
   const labels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label]),
@@ -63,7 +68,7 @@ function ProjectPicker({
   return (
     <Select value={value} onValueChange={(next) => next && onChange(next)}>
       <SelectTrigger
-        aria-label="Memory project"
+        aria-label={gt`Memory project`}
         size="compact"
         variant="ghost"
         className="w-auto min-w-0"
@@ -73,11 +78,11 @@ function ProjectPicker({
             <span className="flex min-w-0">
               <span className="truncate">{selected.title}</span>
               <span className="hidden sm:inline">
-                {` · ${labels.get(selected.environmentId) ?? "Environment"}`}
+                {` · ${labels.get(selected.environmentId) ?? gt`Environment`}`}
               </span>
             </span>
           ) : (
-            "Choose project"
+            gt`Choose project`
           )}
         </SelectValue>
       </SelectTrigger>
@@ -103,6 +108,7 @@ function MemoryForm({
   readonly memory?: EnvironmentAgentMemory;
   readonly onDone: () => void;
 }) {
+  const gt = useGT();
   const create = useAtomCommand(memoryLedgerEnvironment.createMemory, { reportFailure: false });
   const update = useAtomCommand(memoryLedgerEnvironment.updateMemory, { reportFailure: false });
   const [kind, setKind] = useState<"lesson" | "memory">(memory?.kind ?? "memory");
@@ -115,6 +121,8 @@ function MemoryForm({
   const [tags, setTags] = useState(memory?.tags.join(", ") ?? "");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const selectedThread = threads.find((thread) => thread.id === sourceThreadId);
+  const threadLabel = (thread: EnvironmentThreadShell) => thread.title.trim() || gt`New thread`;
 
   const save = async () => {
     const normalizedTags = [
@@ -126,7 +134,7 @@ function MemoryForm({
       ),
     ];
     if (!content.trim() || (!memory && !sourceThreadId)) {
-      setError("Content and a source thread are required.");
+      setError(gt`Content and a source thread are required.`);
       return;
     }
     setSaving(true);
@@ -165,51 +173,63 @@ function MemoryForm({
     <div className="grid gap-3 rounded-xl border border-border/70 bg-card p-4">
       <div className="grid gap-3 sm:grid-cols-3">
         <label className="grid gap-1.5 text-sm font-medium">
-          Kind
+          <T>Kind</T>
           <Select
             value={kind}
             onValueChange={(value) => value && setKind(value as typeof kind)}
             disabled={Boolean(memory)}
           >
             <SelectTrigger>
-              <SelectValue />
+              <SelectValue>{kind === "memory" ? <T>Memory</T> : <T>Lesson</T>}</SelectValue>
             </SelectTrigger>
             <SelectPopup>
-              <SelectItem value="memory">Memory</SelectItem>
-              <SelectItem value="lesson">Lesson</SelectItem>
+              <SelectItem value="memory">
+                <T>Memory</T>
+              </SelectItem>
+              <SelectItem value="lesson">
+                <T>Lesson</T>
+              </SelectItem>
             </SelectPopup>
           </Select>
         </label>
         <label className="grid gap-1.5 text-sm font-medium">
-          Scope
+          <T>Scope</T>
           <Select
             value={scope}
             onValueChange={(value) => value && setScope(value as typeof scope)}
             disabled={Boolean(memory)}
           >
             <SelectTrigger>
-              <SelectValue />
+              <SelectValue>
+                {scope === "project" ? <T>This project</T> : <T>All projects</T>}
+              </SelectValue>
             </SelectTrigger>
             <SelectPopup>
-              <SelectItem value="project">This project</SelectItem>
-              <SelectItem value="global">All projects</SelectItem>
+              <SelectItem value="project">
+                <T>This project</T>
+              </SelectItem>
+              <SelectItem value="global">
+                <T>All projects</T>
+              </SelectItem>
             </SelectPopup>
           </Select>
         </label>
         {!memory ? (
           <label className="grid gap-1.5 text-sm font-medium">
-            Source thread
+            <T>Source thread</T>
             <Select
               value={sourceThreadId}
               onValueChange={(value) => value && setSourceThreadId(value)}
             >
               <SelectTrigger>
-                <SelectValue placeholder="Choose thread" />
+                <SelectValue placeholder={gt`Choose thread`}>
+                  {selectedThread && threadLabel(selectedThread)}
+                </SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {threads.map((thread) => (
-                  <SelectItem key={thread.id} value={thread.id}>
-                    {thread.title}
+                  <SelectItem key={thread.id} label={threadLabel(thread)} value={thread.id}>
+                    {threadLabel(thread)}
                   </SelectItem>
                 ))}
               </SelectPopup>
@@ -218,7 +238,7 @@ function MemoryForm({
         ) : null}
       </div>
       <label className="grid gap-1.5 text-sm font-medium">
-        Content
+        <T>Content</T>
         <Textarea
           maxLength={2_000}
           value={content}
@@ -226,7 +246,7 @@ function MemoryForm({
         />
       </label>
       <label className="grid gap-1.5 text-sm font-medium">
-        Avoid / negative guidance
+        <T>Avoid / negative guidance</T>
         <Textarea
           maxLength={1_000}
           value={negative}
@@ -234,10 +254,10 @@ function MemoryForm({
         />
       </label>
       <label className="grid gap-1.5 text-sm font-medium">
-        Tags
+        <T>Tags</T>
         <Input
           nativeInput
-          placeholder="workflow, review"
+          placeholder={gt`workflow, review`}
           value={tags}
           onChange={(event) => setTags(event.currentTarget.value)}
         />
@@ -245,11 +265,11 @@ function MemoryForm({
       {error ? <p className="text-sm text-destructive-foreground">{error}</p> : null}
       <div className="flex justify-end gap-2">
         <Button variant="outline" onClick={onDone}>
-          Cancel
+          <T>Cancel</T>
         </Button>
         <Button disabled={saving} onClick={() => void save()}>
           <SaveIcon />
-          {saving ? "Saving…" : "Save"}
+          {saving ? gt`Saving…` : gt`Save`}
         </Button>
       </div>
     </div>
@@ -263,25 +283,24 @@ function MemoriesPanel({
   readonly project: EnvironmentProject;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
 }) {
-  const { memories, error, isPending, refresh } = useMemories(project.environmentId, project.id);
+  const gt = useGT();
+  const { memories, error, isInitial, refresh } = useMemories(project.environmentId, project.id);
   const remove = useAtomCommand(memoryLedgerEnvironment.removeMemory, { reportFailure: false });
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<EnvironmentAgentMemory | "new" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return needle
-      ? memories.filter((memory) =>
-          [memory.content, memory.negative ?? "", ...memory.tags]
-            .join(" ")
-            .toLowerCase()
-            .includes(needle),
-        )
-      : memories;
-  }, [memories, query]);
+  const needle = query.trim().toLowerCase();
+  const filtered = needle
+    ? memories.filter((memory) =>
+        [memory.content, memory.negative ?? "", ...memory.tags]
+          .join(" ")
+          .toLowerCase()
+          .includes(needle),
+      )
+    : memories;
 
   const removeMemory = async (memory: EnvironmentAgentMemory) => {
-    if (!window.confirm("Permanently delete this memory?")) return;
+    if (!window.confirm(gt`Permanently delete this memory?`)) return;
     const result = await remove({
       environmentId: project.environmentId,
       input: { projectId: project.id, memoryId: memory.id },
@@ -295,18 +314,18 @@ function MemoriesPanel({
       <div className="flex flex-wrap items-center gap-2">
         <Input
           nativeInput
-          aria-label="Search memories"
+          aria-label={gt`Search memories`}
           className="min-w-48 flex-1"
-          placeholder="Search memories and lessons"
+          placeholder={gt`Search memories and lessons`}
           value={query}
           onChange={(event) => setQuery(event.currentTarget.value)}
         />
-        <Button aria-label="Refresh memories" size="icon-sm" variant="ghost" onClick={refresh}>
+        <Button aria-label={gt`Refresh memories`} size="icon-sm" variant="ghost" onClick={refresh}>
           <RefreshCwIcon />
         </Button>
         <Button onClick={() => setEditing("new")}>
           <PlusIcon />
-          Add memory
+          <T>Add memory</T>
         </Button>
       </div>
       {editing ? (
@@ -320,12 +339,14 @@ function MemoriesPanel({
       {error || actionError ? (
         <p className="text-sm text-destructive-foreground">{actionError ?? error}</p>
       ) : null}
-      {!isPending && filtered.length === 0 ? (
+      {!isInitial && filtered.length === 0 ? (
         <Empty>
           <EmptyHeader>
-            <EmptyTitle>No memories found</EmptyTitle>
+            <EmptyTitle>
+              <T>No memories found</T>
+            </EmptyTitle>
             <EmptyDescription>
-              Save reusable facts or behavioral lessons for future threads.
+              <T>Save reusable facts or behavioral lessons for future threads.</T>
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -345,10 +366,10 @@ function MemoriesPanel({
               </div>
               <div className="flex gap-1">
                 <Button size="sm" variant="ghost" onClick={() => setEditing(memory)}>
-                  Edit
+                  <T>Edit</T>
                 </Button>
                 <Button
-                  aria-label="Delete memory"
+                  aria-label={gt`Delete memory`}
                   size="icon-sm"
                   variant="ghost"
                   onClick={() => void removeMemory(memory)}
@@ -360,7 +381,10 @@ function MemoriesPanel({
             <p className="mt-3 whitespace-pre-wrap text-sm">{memory.content}</p>
             {memory.negative ? (
               <p className="mt-2 text-sm text-muted-foreground">
-                <strong>Avoid:</strong> {memory.negative}
+                <strong>
+                  <T>Avoid:</T>
+                </strong>{" "}
+                {memory.negative}
               </p>
             ) : null}
           </article>
@@ -377,9 +401,13 @@ function LedgerEditor({
   readonly project: EnvironmentProject;
   readonly thread: EnvironmentThreadShell;
 }) {
-  const { snapshot, error, isPending } = useLedger(project.environmentId, project.id, thread.id);
-  if (isPending && !snapshot)
-    return <p className="p-6 text-sm text-muted-foreground">Loading ledger…</p>;
+  const { snapshot, error, isInitial } = useLedger(project.environmentId, project.id, thread.id);
+  if (isInitial)
+    return (
+      <p className="p-6 text-sm text-muted-foreground">
+        <T>Loading ledger…</T>
+      </p>
+    );
   return (
     <LedgerEditorForm
       key={snapshot?.state?.updatedAt ?? "empty"}
@@ -402,6 +430,7 @@ function LedgerEditorForm({
   readonly snapshot: EnvironmentThreadLedgerSnapshot | null;
   readonly error: string | null;
 }) {
+  const gt = useGT();
   const update = useAtomCommand(memoryLedgerEnvironment.updateLedger, { reportFailure: false });
   const clear = useAtomCommand(memoryLedgerEnvironment.clearLedger, { reportFailure: false });
   const state = snapshot?.state;
@@ -418,11 +447,11 @@ function LedgerEditorForm({
     try {
       parsed = JSON.parse(artifacts);
     } catch {
-      setActionError("Artifacts must be a JSON object.");
+      setActionError(gt`Artifacts must be a JSON object.`);
       return;
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      setActionError("Artifacts must be a JSON object.");
+      setActionError(gt`Artifacts must be a JSON object.`);
       return;
     }
     const result = await update({
@@ -443,7 +472,7 @@ function LedgerEditorForm({
       setActionError(failureMessage(result));
   };
   const clearLedger = async () => {
-    if (!window.confirm("Clear this thread ledger and its event history?")) return;
+    if (!window.confirm(gt`Clear this thread ledger and its event history?`)) return;
     const result = await clear({
       environmentId: project.environmentId,
       input: { projectId: project.id, threadId: thread.id },
@@ -455,28 +484,30 @@ function LedgerEditorForm({
   return (
     <div className="grid gap-5 p-4 sm:p-6">
       <div>
-        <h2 className="font-heading text-xl font-semibold">{thread.title}</h2>
-        <p className="text-sm text-muted-foreground">Durable resume state and progress events.</p>
+        <h2 className="text-xl font-semibold">{thread.title.trim() || gt`New thread`}</h2>
+        <p className="text-sm text-muted-foreground">
+          <T>Durable resume state and progress events.</T>
+        </p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="grid gap-1.5 text-sm font-medium sm:col-span-2">
-          Goal
+          <T>Goal</T>
           <Textarea value={goal} onChange={(e) => setGoal(e.currentTarget.value)} />
         </label>
         <label className="grid gap-1.5 text-sm font-medium">
-          Phase
+          <T>Phase</T>
           <Input nativeInput value={phase} onChange={(e) => setPhase(e.currentTarget.value)} />
         </label>
         <label className="grid gap-1.5 text-sm font-medium">
-          Next action
+          <T>Next action</T>
           <Input nativeInput value={next} onChange={(e) => setNext(e.currentTarget.value)} />
         </label>
         <label className="grid gap-1.5 text-sm font-medium sm:col-span-2">
-          Artifacts JSON
+          <T>Artifacts JSON</T>
           <Textarea value={artifacts} onChange={(e) => setArtifacts(e.currentTarget.value)} />
         </label>
         <label className="grid gap-1.5 text-sm font-medium">
-          Event kind
+          <T>Event kind</T>
           <Input
             nativeInput
             placeholder="progress"
@@ -485,10 +516,10 @@ function LedgerEditorForm({
           />
         </label>
         <label className="grid gap-1.5 text-sm font-medium">
-          Event
+          <T>Event</T>
           <Input
             nativeInput
-            placeholder="Implemented the next step"
+            placeholder={gt`Implemented the next step`}
             value={event}
             onChange={(e) => setEvent(e.currentTarget.value)}
           />
@@ -500,15 +531,17 @@ function LedgerEditorForm({
       <div className="flex justify-between">
         <Button variant="ghost" onClick={() => void clearLedger()}>
           <Trash2Icon />
-          Clear ledger
+          <T>Clear ledger</T>
         </Button>
         <Button onClick={() => void save()}>
           <SaveIcon />
-          Save ledger
+          <T>Save ledger</T>
         </Button>
       </div>
       <div>
-        <h3 className="mb-2 font-semibold">Event history</h3>
+        <h3 className="mb-2 font-semibold">
+          <T>Event history</T>
+        </h3>
         <ol className="grid gap-2">
           {snapshot?.events.map((item) => (
             <li key={item.id} className="rounded-lg border border-border/70 p-3 text-sm">
@@ -530,14 +563,19 @@ function LedgersPanel({
   readonly project: EnvironmentProject;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
 }) {
+  const gt = useGT();
   const [threadId, setThreadId] = useState(threads[0]?.id ?? "");
   const selected = threads.find((thread) => thread.id === threadId) ?? threads[0];
   if (!selected)
     return (
       <Empty>
         <EmptyHeader>
-          <EmptyTitle>No threads</EmptyTitle>
-          <EmptyDescription>Create a thread before using a ledger.</EmptyDescription>
+          <EmptyTitle>
+            <T>No threads</T>
+          </EmptyTitle>
+          <EmptyDescription>
+            <T>Create a thread before using a ledger.</T>
+          </EmptyDescription>
         </EmptyHeader>
       </Empty>
     );
@@ -553,7 +591,7 @@ function LedgersPanel({
                 className="justify-start"
                 onClick={() => setThreadId(thread.id)}
               >
-                {thread.title}
+                {thread.title.trim() || gt`New thread`}
               </Button>
             ))}
           </div>
@@ -567,6 +605,7 @@ function LedgersPanel({
 }
 
 export function MemoryLedgerManagementPage() {
+  const gt = useGT();
   const projects = useProjects();
   const threads = useThreadShells();
   const [selectedKey, setSelectedKey] = useState(() =>
@@ -587,10 +626,12 @@ export function MemoryLedgerManagementPage() {
     <SidebarInset className="min-h-0">
       <WorkspacePageHeader className="h-auto flex-col items-stretch py-2 sm:flex-row sm:items-center">
         <div className="min-w-0 flex-1">
-          <WorkspaceBreadcrumb ariaLabel="Memory and ledger navigation">
+          <WorkspaceBreadcrumb ariaLabel={gt`Memory and ledger navigation`}>
             <WorkspaceBreadcrumbItem>
               <BrainIcon />
-              <h1>Memory & Ledgers</h1>
+              <h1>
+                <T>Memory & Ledgers</T>
+              </h1>
             </WorkspaceBreadcrumbItem>
             {project ? (
               <>
@@ -612,14 +653,14 @@ export function MemoryLedgerManagementPage() {
             onClick={() => setMode("memories")}
           >
             <BrainIcon />
-            Memories
+            <T>Memories</T>
           </Button>
           <Button
             variant={mode === "ledgers" ? "secondary" : "ghost"}
             onClick={() => setMode("ledgers")}
           >
             <BookOpenIcon />
-            Ledgers
+            <T>Ledgers</T>
           </Button>
         </div>
       </WorkspacePageHeader>
@@ -634,8 +675,12 @@ export function MemoryLedgerManagementPage() {
       ) : (
         <Empty>
           <EmptyHeader>
-            <EmptyTitle>No projects</EmptyTitle>
-            <EmptyDescription>Connect an environment and add a project first.</EmptyDescription>
+            <EmptyTitle>
+              <T>No projects</T>
+            </EmptyTitle>
+            <EmptyDescription>
+              <T>Connect an environment and add a project first.</T>
+            </EmptyDescription>
           </EmptyHeader>
         </Empty>
       )}
