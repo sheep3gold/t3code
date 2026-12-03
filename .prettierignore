@@ -1,0 +1,16 @@
+# Trees that are not t3code source: other projects' deployment suites, this
+# host's deploy tooling, agent tool configs, and the service repos that live
+# here as gitlinks. `vp fmt --check` (scripts/check-changed.ts) judges every
+# changed file, so a new tree of this kind goes here too.
+.kiro/
+.release-hub.yml
+astrbot-deploy/
+deploy/
+book-sync/
+inbox-hub/
+photocraft-deploy/
+qoder2api-hub-zxy/
+sandbox-hub/
+server-backup/
+workbuddy2api-hub-zxy/
+wkzxy/
