@@ -293,17 +293,25 @@ const NATIVE_SESSION_LOAD_METHODS: ReadonlySet<unknown> = new Set([
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
-// A lost connection names no method; startTurn fails before the prompt, so the reload never finished.
-const ACP_CONNECTION_LOST_TAGS = [
+// A lost connection or missing Claude session ends startTurn before the prompt is read.
+const NATIVE_SESSION_LOAD_FAILED_TAGS = [
   "AcpTransportError",
   "AcpProcessExitedError",
   "AcpInputStreamEndedError",
+  "ClaudeConversationNotFoundError",
 ] as const;
 
-const nativeSessionLoadFailed = (error: unknown): boolean =>
-  (isAcpRequestError(error) && NATIVE_SESSION_LOAD_METHODS.has(error.method)) ||
-  ACP_CONNECTION_LOST_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
-  (Predicate.hasProperty(error, "cause") && nativeSessionLoadFailed(error.cause));
+const nativeSessionLoadFailed = (error: unknown): boolean => {
+  if (Cause.isCause(error)) {
+    const squashed = Cause.squash(error);
+    return squashed !== error && nativeSessionLoadFailed(squashed);
+  }
+  return (
+    (isAcpRequestError(error) && NATIVE_SESSION_LOAD_METHODS.has(error.method)) ||
+    NATIVE_SESSION_LOAD_FAILED_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
+    (Predicate.hasProperty(error, "cause") && nativeSessionLoadFailed(error.cause))
+  );
+};
 
 /**
  * Whether a non-truncating provider's native session lost the conversation kept before `run`.
@@ -2858,7 +2866,11 @@ export const layer: Layer.Layer<
             deliveredItemIds: freshContext.deliveredItemIds,
             retryHandoff: yield* prepareRetryHandoff(freshContext),
           };
-          yield* startWithHandoffs({ ...turnInput, providerThread: recoveredThread });
+          yield* startWithHandoffs({
+            ...turnInput,
+            providerThread: recoveredThread,
+            nativeThreadHasTurns: false,
+          });
           return recoveredThread;
         },
         Effect.mapError((cause) =>

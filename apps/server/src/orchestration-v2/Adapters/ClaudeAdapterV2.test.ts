@@ -17547,6 +17547,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     });
     const deadStreamEnded = yield* Deferred.make<void>();
     let opened = 0;
+    const continuations: Array<unknown> = [];
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
       settings: DEFAULT_CLAUDE_SETTINGS,
@@ -17566,7 +17567,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       path: yield* Path.Path,
       random: yield* SecureRandom.SecureRandom,
       idAllocator,
-      continuationRequests: { offer: () => Effect.void },
+      continuationRequests: {
+        offer: (request) =>
+          Effect.sync(() => {
+            continuations.push(request);
+          }),
+      },
       queryRunner: {
         allocateSessionId: Effect.succeed(`native-${name}`),
         open: () =>
@@ -17628,7 +17634,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         attachments: [],
         providerTurnOrdinal,
       });
-    return { runtime, turnInput };
+    return { runtime, turnInput, continuations };
   });
 
   it.effect("shows Claude's root refusal when its query exits before the turn starts", () =>
@@ -17710,6 +17716,51 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
       ),
     ),
+  );
+
+  it.effect(
+    "does not emit a wake continuation when --resume fails with a missing-conversation result before the turn attaches",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame(
+          "claude-query-conversation-missing-no-wake",
+          Stream.concat(
+            Stream.make(
+              makeResultFrame({
+                uuid: "00000000-0000-4000-8000-000000002199",
+                result: "",
+                subtype: "error_during_execution",
+                isError: true,
+                errors: [
+                  "No conversation found with session ID: native-claude-query-conversation-missing-no-wake",
+                ],
+              }),
+            ),
+            Stream.fail(
+              new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                method: "fromAsyncIterable",
+                cause: new ClaudeAdapterV2.ClaudeConversationNotFoundError({
+                  cause: new Error("Claude Code process exited with code 1"),
+                }),
+              }),
+            ),
+          ),
+        );
+        const started = yield* harness.runtime
+          .startTurn(harness.turnInput("a", 2))
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(started));
+        assert.isEmpty(harness.continuations);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
   );
 
   it.effect("fails a turn whose Claude query ends before its first frame", () =>
