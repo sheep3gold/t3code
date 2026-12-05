@@ -925,8 +925,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     yield* prune(at);
   }).pipe(Effect.withSpan("Workflows.sweep"));
 
-  const questions = Effect.gen(function* () {
-    const waits = (yield* store.requests).filter((wait) => wait.request_json !== null);
+  const questionsOf = Effect.fnUntraced(function* (open: ReadonlyArray<WorkflowStore.WaitRow>) {
+    const waits = open.filter((wait) => wait.request_json !== null);
     const threads = yield* store.latestThreads(waits.map((wait) => wait.run_id));
     return waits.map((wait) => {
       const request = WorkflowStore.jsonValue(wait.request_json ?? "null");
@@ -944,6 +944,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       };
     });
   });
+  const questions = Effect.flatMap(store.requests, questionsOf);
   const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const triggerText = (trigger: WorkflowDefinition["triggers"][number]) => {
     if (trigger.kind === "webhook") return `webhook ${trigger.name}`;
@@ -986,26 +987,51 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const changes = yield* PubSub.subscribe(store.changes);
       const dirtyRuns = new Set<string>();
       let progressByRun = new Map<string, WorkflowRunProgress | undefined>();
-      const snapshot = Effect.all({
-        workflows: Effect.succeed(summaries),
-        runs: Effect.gen(function* () {
-          for (const runId of dirtyRuns) progressByRun.delete(runId);
-          dirtyRuns.clear();
-          const rows = yield* store.runs(undefined);
-          const missing = rows
-            .filter((row) => !progressByRun.has(row.run_id))
-            .map((row) => row.run_id);
-          const fetched = missing.length > 0 ? yield* store.progress(missing) : undefined;
-          const next = new Map<string, WorkflowRunProgress | undefined>();
-          const runs = rows.map((row) => {
-            const progress = progressByRun.get(row.run_id) ?? fetched?.get(row.run_id);
-            next.set(row.run_id, progress);
-            return progress === undefined ? toRun(row) : { ...toRun(row), progress };
-          });
-          progressByRun = next;
-          return runs;
-        }),
-        questions,
+      const snapshot = Effect.gen(function* () {
+        // The runs this watcher was last sent.
+        const sent = [...progressByRun.keys()];
+        for (const runId of dirtyRuns) progressByRun.delete(runId);
+        dirtyRuns.clear();
+        const newest = yield* store.runs(undefined, "preview");
+        const listed = new Set(newest.map((row) => row.run_id));
+        // A run sent stays while it waits on a person, though newer ones push it past the limit:
+        // leaving the list would tell its open questions as closed. Past the limit again, the
+        // watcher starts over on a whole list, which a client takes in place of what it holds.
+        const kept = yield* store.waitingAmong(sent.filter((runId) => !listed.has(runId)));
+        const whole = kept.length > WorkflowStore.WAITING_LISTED;
+        const rows = whole ? newest : [...newest, ...kept];
+        const missing = rows
+          .filter((row) => !progressByRun.has(row.run_id))
+          .map((row) => row.run_id);
+        const fetched = missing.length > 0 ? yield* store.progress(missing) : undefined;
+        const next = new Map<string, WorkflowRunProgress | undefined>();
+        const runs = rows.map((row) => {
+          const run = toRun(row);
+          const progress = progressByRun.get(row.run_id) ?? fetched?.get(row.run_id);
+          next.set(row.run_id, progress);
+          return progress === undefined ? run : { ...run, progress };
+        });
+        progressByRun = next;
+        const open = yield* questionsOf(yield* store.requestsOf(rows.map((row) => row.run_id)));
+        const waiting = yield* store.waitingOnPerson;
+        const asked = new Set(open.map((question) => question.runId));
+        const listedWaiting = rows.filter(
+          (row) => row.status === "paused" || asked.has(row.run_id),
+        ).length;
+        // Counted apart from the list, so a run that changed in between can make this slightly off.
+        const unlisted = {
+          runs: Math.max(0, waiting.runs - listedWaiting),
+          questions: Math.max(0, waiting.questions - open.length),
+        };
+        return {
+          whole,
+          list: {
+            workflows: summaries,
+            runs,
+            questions: open,
+            ...(unlisted.runs === 0 && unlisted.questions === 0 ? {} : { unlisted }),
+          },
+        };
       });
       return Stream.concat(
         Stream.fromEffect(snapshot),
@@ -1021,7 +1047,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         // A list with no difference is still sent: a client reads an open run's steps again on it.
         Stream.mapAccum(
           () => undefined as Sent | undefined,
-          (sent, next) => {
+          (sent, { whole, list: next }) => {
             const now: Sent = {
               runs: new Map(next.runs.map((run) => [run.runId, JSON.stringify(run)])),
               questions: new Map(
@@ -1032,7 +1058,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
               ),
             };
             const update: WorkflowRunsUpdate =
-              sent === undefined
+              sent === undefined || whole
                 ? next
                 : {
                     _tag: "changed",
@@ -1047,6 +1073,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     closed: [...sent.questions]
                       .filter(([key]) => !now.questions.has(key))
                       .map(([, { runId, name }]) => ({ runId, name })),
+                    ...(next.unlisted === undefined ? {} : { unlisted: next.unlisted }),
                   };
             return [now, [update]] as const;
           },
@@ -1338,7 +1365,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (!cancelled || !stopNow) return;
     // What this run invoked was part of it.
     yield* Effect.forEach(
-      yield* store.children(runId),
+      yield* store.children(runId, "unfinished"),
       (child) => Effect.ignore(cancel(child.run_id, reason)),
       { discard: true },
     );
@@ -1426,9 +1453,22 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     get: Effect.fn("Workflows.get")(function* (runId) {
       const row = yield* requireRun(runId);
       const steps = yield* store.steps(runId);
+      const children = yield* store.children(runId, "all");
       return {
         run: toRun(row),
         references: yield* store.references(runId),
+        questions: yield* questionsOf(yield* store.requestsOf([runId])),
+        ...(children.length === 0
+          ? {}
+          : {
+              children: children.map((child) =>
+                toRun({
+                  ...child,
+                  result_json:
+                    WorkflowStore.resultPreviewJson(child.result_json) ?? child.result_json,
+                }),
+              ),
+            }),
         steps: steps.map((step) => ({
           name: step.name,
           kind: step.kind,
