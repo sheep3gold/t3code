@@ -1489,6 +1489,214 @@ const grokProbe = Effect.fn("UsageQuotaProbe.grokProbe")(function* (
   );
 });
 
+/* Tianyi (China Telecom Xing MaaS resource packs). The inference gateway has
+ * no usage endpoint; balances only exist behind the console session.        */
+
+const TIANYI_CONSOLE_ORIGIN = "https://console.teleai.com.cn";
+const TIANYI_ROUTES_PATH = "/teleai-api/maas-model-center/models/open-platform/mulu/routes";
+const TIANYI_SERVICE_LIST_PATH = "/teleai-api/console/productResource/list";
+const TIANYI_RESOURCE_LIST_PATH = "/teleai-api/console/productResource/queryProdSpecInstsForOpp";
+/** The console `operToken` cookie; the server expires it on its own schedule. */
+const TIANYI_OPER_TOKEN_ETCD_KEY = "/tianyiai/operToken";
+const TIANYI_PRODUCT = "xing4.1-preview";
+const TIANYI_ACTIVE_STATUS = "1000";
+const TIANYI_SESSION_EXPIRED = "天翼控制台登录已过期，请更新 etcd /tianyiai/operToken";
+
+const tianyiRecord = (value: unknown): Record<string, unknown> | null =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+/** The console answers 200 with a business `code`; a lost session is HTTP 401 or
+ * code 401/4001, which reads as that rather than as a number. */
+const tianyiConsoleJson = (
+  client: HttpClient.HttpClient,
+  request: HttpClientRequest.HttpClientRequest,
+  token: string,
+): Effect.Effect<Record<string, unknown>, UsageQuotaProbeError> =>
+  client
+    .execute(
+      request.pipe(
+        HttpClientRequest.setHeader("operToken", token),
+        HttpClientRequest.setHeader("AUTH_TOKEN_TY", token),
+        HttpClientRequest.acceptJson,
+      ),
+    )
+    .pipe(
+      Effect.filterOrFail(
+        (response) => response.status !== 401,
+        () => new UsageQuotaProbeError({ probe: "tianyi", detail: TIANYI_SESSION_EXPIRED }),
+      ),
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap((response) => response.text),
+      Effect.flatMap(decodeJson),
+      Effect.timeout(PROBE_TIMEOUT),
+      Effect.mapError((cause) =>
+        cause instanceof UsageQuotaProbeError ? cause : probeError("tianyi")(cause),
+      ),
+      Effect.flatMap((document) => {
+        const record = tianyiRecord(document);
+        const code = String(record?.code);
+        if (code === "401" || code === "4001") {
+          return Effect.fail(
+            new UsageQuotaProbeError({ probe: "tianyi", detail: TIANYI_SESSION_EXPIRED }),
+          );
+        }
+        if (record === null || (code !== "200" && code !== "0")) {
+          const msg = typeof record?.msg === "string" && record.msg !== "" ? `：${record.msg}` : "";
+          return Effect.fail(
+            new UsageQuotaProbeError({
+              probe: "tianyi",
+              detail: `天翼控制台接口返回 ${code}${msg}`,
+            }),
+          );
+        }
+        return Effect.succeed(record);
+      }),
+    );
+
+const tianyiTextRoutes = (document: Record<string, unknown>): ReadonlyArray<string> => {
+  const items = tianyiRecord(document.data)?.items;
+  return (Array.isArray(items) ? items : []).flatMap((item) => {
+    const entry = tianyiRecord(item);
+    return entry?.categoryCode === "text" && typeof entry.muluRoute === "string"
+      ? [entry.muluRoute]
+      : [];
+  });
+};
+
+/** `百万Tokens` and friends → whole tokens; an unknown unit already counts tokens. */
+const TIANYI_UNIT_TOKENS: ReadonlyArray<readonly [prefix: string, tokens: number]> = [
+  ["亿", 1e8],
+  ["百万", 1e6],
+  ["万", 1e4],
+  ["千", 1e3],
+];
+
+const tianyiTokenText = (tokens: number): string =>
+  tokens >= 1e8 ? `${Number((tokens / 1e8).toFixed(2))}亿` : `${Math.round(tokens / 1e4)}万`;
+
+/** One window per live pack, purchased ones first. The resource list answers per
+ * catalogue route, so other models' packs and retired lines are skipped; the
+ * service summary carries no `prodId` or `statusCd` because it lists this
+ * model's live packs only. */
+export const tianyiResourcesToLimits = (
+  resources: unknown,
+  service: { readonly prodId?: unknown; readonly freeOfferId?: unknown },
+  checkedAt: string,
+): ServerProviderUsageLimits => {
+  if (!Array.isArray(resources)) {
+    return windowUnavailable(checkedAt, "天翼控制台没有返回资源包");
+  }
+  const purchased: ServerProviderUsageWindow[] = [];
+  const free: ServerProviderUsageWindow[] = [];
+  for (const [index, resource] of resources.entries()) {
+    const pack = tianyiRecord(resource);
+    const init = Number(pack?.balanceInit);
+    const value = Number(pack?.balanceValue);
+    if (
+      pack === null ||
+      (pack.prodId !== undefined && pack.prodId !== service.prodId) ||
+      (pack.statusCd !== undefined && String(pack.statusCd) !== TIANYI_ACTIVE_STATUS) ||
+      !(init > 0) ||
+      !Number.isFinite(value)
+    ) {
+      continue;
+    }
+    const scale =
+      TIANYI_UNIT_TOKENS.find(
+        ([prefix]) => typeof pack.unitName === "string" && pack.unitName.trim().startsWith(prefix),
+      )?.[1] ?? 1;
+    const expiry =
+      typeof pack.expDate === "string" ? /^(\d{4})-(\d{2})-(\d{2})/.exec(pack.expDate) : null;
+    const isFree =
+      pack.isFree === true || (service.freeOfferId != null && pack.offerId === service.freeOfferId);
+    const window: ServerProviderUsageWindow = {
+      id: `pack_${index}`,
+      kind: "other",
+      label: `${isFree ? "免费额度" : "资源包"}（${tianyiTokenText(value * scale)}/${tianyiTokenText(init * scale)} tokens${expiry === null ? "" : `，${Number(expiry[2])}月${Number(expiry[3])}日到期`}）`,
+      usedPercent: Math.round(Math.max(0, Math.min(100, (1 - value / init) * 100)) * 10) / 10,
+      remaining: Math.round(Math.max(0, value) * scale),
+      remainingUnit: "tokens",
+    };
+    (isFree ? free : purchased).push(window);
+  }
+  const windows = [...purchased, ...free];
+  return windows.length === 0
+    ? windowUnavailable(checkedAt, "天翼控制台没有有效的资源包")
+    : { checkedAt, windows };
+};
+
+export const tianyiConsoleProbe = Effect.fn("UsageQuotaProbe.tianyiConsoleProbe")(function* (
+  client: HttpClient.HttpClient,
+  token: string,
+) {
+  const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const call = (path: string, body?: Record<string, unknown>) =>
+    tianyiConsoleJson(
+      client,
+      body === undefined
+        ? HttpClientRequest.get(`${TIANYI_CONSOLE_ORIGIN}${path}`)
+        : HttpClientRequest.post(`${TIANYI_CONSOLE_ORIGIN}${path}`).pipe(
+            HttpClientRequest.bodyJsonUnsafe(body),
+          ),
+      token,
+    );
+  const routes = tianyiTextRoutes(yield* call(TIANYI_ROUTES_PATH));
+  if (routes.length === 0) return windowUnavailable(checkedAt, "天翼控制台没有文本模型目录");
+
+  const services = tianyiRecord(
+    (yield* call(TIANYI_SERVICE_LIST_PATH, {
+      server: "modelService",
+      muluRoutes: routes,
+      consoleType: "0",
+      pageNum: 1,
+      pageSize: 100,
+    })).data,
+  )?.list;
+  const service = (Array.isArray(services) ? services : []).flatMap((candidate) => {
+    const record = tianyiRecord(candidate);
+    return typeof record?.websiteProdName === "string" &&
+      record.websiteProdName.toLowerCase() === TIANYI_PRODUCT
+      ? [record]
+      : [];
+  })[0];
+  if (service === undefined) {
+    return windowUnavailable(checkedAt, `天翼控制台未开通 ${TIANYI_PRODUCT}`);
+  }
+
+  // The resource list has exact balances and expiry; the summary only whole units.
+  const listed = yield* call(TIANYI_RESOURCE_LIST_PATH, {
+    muluRoute: routes[0],
+    prodId: service.prodId,
+    pageNum: 1,
+    pageSize: 50,
+  }).pipe(
+    Effect.map((document) => tianyiRecord(document.data)?.list),
+    Effect.catchIf(
+      (error: UsageQuotaProbeError) => error.detail !== TIANYI_SESSION_EXPIRED,
+      () => Effect.undefined,
+    ),
+  );
+  const limits = tianyiResourcesToLimits(listed, service, checkedAt);
+  return limits.windows.length > 0
+    ? limits
+    : tianyiResourcesToLimits(service.yuLiangList, service, checkedAt);
+});
+
+const tianyiProbe = Effect.fn("UsageQuotaProbe.tianyiProbe")(function* (
+  client: HttpClient.HttpClient,
+) {
+  const token = yield* resolveEtcdKey(TIANYI_OPER_TOKEN_ETCD_KEY, process.env.TIANYIAI_OPER_TOKEN);
+  if (token.length === 0) {
+    return windowUnavailable(
+      DateTime.formatIso(yield* DateTime.now),
+      "天翼缺少控制台登录令牌（etcd /tianyiai/operToken）",
+    );
+  }
+  return yield* tianyiConsoleProbe(client, token);
+});
+
 /* Instance wiring + cache                                              */
 
 type ProbeKind =
@@ -1499,6 +1707,7 @@ type ProbeKind =
   | "kimi"
   | "kimiCli"
   | "deepseek"
+  | "tianyi"
   | "factory"
   | "minimax"
   | "antigravity"
@@ -1606,6 +1815,7 @@ const probeForInstance = (
     return { kind: "kimiCli", home: process.env.HOME ?? null };
   if (instanceKey === "claude_deepseek")
     return { kind: "deepseek", home: instanceHome(settings, instanceKey) };
+  if (instanceKey === "claude_tianyi") return { kind: "tianyi", home: null };
   if (instance?.driver === "antigravity") {
     return {
       kind: "antigravity",
@@ -1727,12 +1937,14 @@ export const readInstanceUsageLimits = Effect.fn("usageQuotaProbe.readInstanceUs
                                 probe.home !== null &&
                                 probe.commandPath !== undefined
                               ? grokProbe(fileSystem, path, probe.home, probe.commandPath)
-                              : Effect.fail(
-                                  new UsageQuotaProbeError({
-                                    probe: probe.kind,
-                                    detail: "instance home could not be resolved",
-                                  }),
-                                );
+                              : probe.kind === "tianyi"
+                                ? tianyiProbe(client)
+                                : Effect.fail(
+                                    new UsageQuotaProbeError({
+                                      probe: probe.kind,
+                                      detail: "instance home could not be resolved",
+                                    }),
+                                  );
 
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     let transient = false;
