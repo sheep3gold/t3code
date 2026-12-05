@@ -17,9 +17,18 @@ import {
   egressProxy,
   grokBillingToLimits,
   readInstanceUsageLimits,
+  tianyiConsoleProbe,
+  tianyiResourcesToLimits,
 } from "./usageQuotaProbe.ts";
 
 const layers = Layer.merge(NodeServices.layer, FetchHttpClient.layer);
+
+type RecordedRequest = {
+  url: string;
+  authorization?: string | undefined;
+  body?: unknown;
+  operToken?: string | undefined;
+};
 
 /** HttpClient answering each request with the first route whose URL prefix
  * matches, recording the URLs hit. */
@@ -29,7 +38,7 @@ const stubClientByRoute = (
     readonly body: unknown;
     readonly status?: number;
   }>,
-  requests: Array<{ url: string; authorization?: string | undefined; body?: unknown }>,
+  requests: Array<RecordedRequest>,
 ) =>
   Layer.merge(
     NodeServices.layer,
@@ -40,6 +49,10 @@ const stubClientByRoute = (
           url: request.url,
           authorization: request.headers.authorization,
           body: request.body,
+          // Header names are stored lower-cased.
+          ...(request.headers.opertoken === undefined
+            ? {}
+            : { operToken: request.headers.opertoken }),
         });
         const route = routes.find((candidate) => request.url.startsWith(candidate.prefix));
         return Effect.succeed(
@@ -1080,4 +1093,228 @@ describe("usageQuotaProbe", () => {
       assert.strictEqual(attempts, 2);
     }).pipe(Effect.scoped, Effect.provide(rateLimited));
   });
+
+  it.effect("tianyi resources become one window per live pack, purchased first", () =>
+    Effect.sync(() => {
+      const checkedAt = "2026-12-05T12:00:00.000Z";
+      const service = { prodId: "prod-4-1", freeOfferId: "free" };
+      assert.deepStrictEqual(
+        tianyiResourcesToLimits(
+          [
+            // The pay-as-you-go line is retired and has no balance to spend.
+            {
+              prodId: "prod-4-1",
+              statusCd: "1100",
+              offerId: "postpaid",
+              balanceInit: 0,
+              balanceValue: 0,
+            },
+            // The list answers per catalogue route, so other models arrive too.
+            {
+              prodId: "prod-4-0",
+              statusCd: "1000",
+              offerId: "other",
+              balanceInit: 100,
+              balanceValue: 100,
+              unitName: "百万Tokens",
+              expDate: "2027-03-05 19:44:26",
+            },
+            {
+              prodId: "prod-4-1",
+              statusCd: "1000",
+              offerId: "free",
+              balanceInit: 100,
+              balanceValue: 99.9055,
+              unitName: "百万Tokens",
+              expDate: "2027-01-04 19:44:14",
+            },
+            {
+              prodId: "prod-4-1",
+              statusCd: "1000",
+              offerId: "paid",
+              balanceInit: 1000,
+              balanceValue: 1000,
+              unitName: "百万Tokens",
+              expDate: "2027-01-04 19:43:11",
+            },
+          ],
+          service,
+          checkedAt,
+        ),
+        {
+          checkedAt,
+          windows: [
+            {
+              id: "pack_3",
+              kind: "other",
+              label: "资源包（10亿/10亿 tokens，1月4日到期）",
+              usedPercent: 0,
+              remaining: 1_000_000_000,
+              remainingUnit: "tokens",
+            },
+            {
+              id: "pack_2",
+              kind: "other",
+              label: "免费额度（9991万/1亿 tokens，1月4日到期）",
+              usedPercent: 0.1,
+              remaining: 99_905_500,
+              remainingUnit: "tokens",
+            },
+          ],
+        },
+      );
+      for (const resources of [undefined, [], [{ statusCd: "1100", balanceInit: 1 }]]) {
+        assert.strictEqual(
+          tianyiResourcesToLimits(resources, {}, checkedAt).unavailable?.reason,
+          "probeFailed",
+        );
+      }
+      // The service summary lists this model's live packs only: no status, no product.
+      assert.strictEqual(
+        tianyiResourcesToLimits([{ balanceInit: 100, balanceValue: 100 }], {}, checkedAt).windows
+          .length,
+        1,
+      );
+    }),
+  );
+
+  it.live("tianyi probe reads the resource list through the console session", () => {
+    const requests: Array<RecordedRequest> = [];
+    const consoleApi = "https://console.teleai.com.cn/teleai-api";
+    const pack = (prodId: string, offerId: string, balance: number, expiry: string) => ({
+      prodId,
+      statusCd: "1000",
+      offerId,
+      balanceInit: balance,
+      balanceValue: balance,
+      unitName: "百万Tokens",
+      expDate: expiry,
+    });
+    return Effect.gen(function* () {
+      const limits = yield* tianyiConsoleProbe(yield* HttpClient.HttpClient, "oper-token");
+      assert.deepStrictEqual(
+        requests.map((request) => [
+          request.url.slice(consoleApi.length),
+          request.operToken,
+          (request.body as { _tag?: string } | undefined)?._tag === "Empty"
+            ? {}
+            : JSON.parse(requestBodyText(request.body)),
+        ]),
+        [
+          ["/maas-model-center/models/open-platform/mulu/routes", "oper-token", {}],
+          [
+            "/console/productResource/list",
+            "oper-token",
+            {
+              server: "modelService",
+              muluRoutes: ["Semantic"],
+              consoleType: "0",
+              pageNum: 1,
+              pageSize: 100,
+            },
+          ],
+          [
+            "/console/productResource/queryProdSpecInstsForOpp",
+            "oper-token",
+            { muluRoute: "Semantic", prodId: "prod-4-1", pageNum: 1, pageSize: 50 },
+          ],
+        ],
+      );
+      assert.deepStrictEqual(
+        limits.windows.map((window) => window.label),
+        ["资源包（10亿/10亿 tokens，1月4日到期）", "免费额度（1亿/1亿 tokens，1月4日到期）"],
+      );
+    }).pipe(
+      Effect.provide(
+        stubClientByRoute(
+          [
+            {
+              prefix: `${consoleApi}/maas-model-center/models/open-platform/mulu/routes`,
+              body: {
+                code: "0",
+                data: {
+                  items: [
+                    { muluRoute: "NewSpeechModel", categoryCode: "voice" },
+                    { muluRoute: "Semantic", categoryCode: "text" },
+                  ],
+                },
+              },
+            },
+            {
+              prefix: `${consoleApi}/console/productResource/list`,
+              body: {
+                code: 200,
+                data: {
+                  list: [
+                    { prodId: "prod-4-0", websiteProdName: "Xing4.0-29B-A4B" },
+                    { prodId: "prod-4-1", websiteProdName: "Xing4.1-Preview", freeOfferId: "free" },
+                  ],
+                },
+              },
+            },
+            {
+              prefix: `${consoleApi}/console/productResource/queryProdSpecInstsForOpp`,
+              body: {
+                code: 200,
+                data: {
+                  list: [
+                    pack("prod-4-0", "other", 100, "2027-03-05 19:44:26"),
+                    pack("prod-4-1", "free", 100, "2027-01-04 19:44:14"),
+                    pack("prod-4-1", "paid", 1000, "2027-01-04 19:43:11"),
+                  ],
+                },
+              },
+            },
+          ],
+          requests,
+        ),
+      ),
+    );
+  });
+
+  it.live("tianyi probe names an expired console session either way the console reports it", () => {
+    const expired = { code: "4001", data: "令牌不能为空", msg: "401" };
+    const answers: ReadonlyArray<{ readonly status: number; readonly body: unknown }> = [
+      { status: 401, body: expired },
+      { status: 200, body: { ...expired, code: 401 } },
+    ];
+    return Effect.gen(function* () {
+      for (const answer of answers) {
+        const error = yield* Effect.gen(function* () {
+          return yield* tianyiConsoleProbe(yield* HttpClient.HttpClient, "expired");
+        }).pipe(
+          Effect.flip,
+          Effect.provide(
+            stubClientByRoute([{ prefix: "https://console.teleai.com.cn/", ...answer }], []),
+          ),
+        );
+        assert.strictEqual(error.detail, "天翼控制台登录已过期，请更新 etcd /tianyiai/operToken");
+        assert.notStrictEqual(error.transient, true);
+      }
+    });
+  });
+
+  it.live("tianyi probe is selected and stops at the missing session token", () =>
+    Effect.gen(function* () {
+      const previousHome = process.env.T3CODE_HOME;
+      const previousToken = process.env.TIANYIAI_OPER_TOKEN;
+      // No etcd bootstrap file under this home, so the lookup stays offline.
+      process.env.T3CODE_HOME = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      delete process.env.TIANYIAI_OPER_TOKEN;
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (previousHome === undefined) delete process.env.T3CODE_HOME;
+          else process.env.T3CODE_HOME = previousHome;
+          if (previousToken !== undefined) process.env.TIANYIAI_OPER_TOKEN = previousToken;
+        }),
+      );
+      clearUsageQuotaProbeCache();
+      const limits = yield* readInstanceUsageLimits(
+        { providerInstances: { claude_tianyi: { driver: "claudeAgent" } } } as never,
+        "claude_tianyi",
+      );
+      assert.strictEqual(limits?.unavailable?.reason, "probeFailed");
+      assert.include(limits?.unavailable?.message ?? "", "控制台登录令牌");
+    }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
 });
