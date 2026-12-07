@@ -1151,6 +1151,7 @@ describe("usageQuotaProbe", () => {
               usedPercent: 0,
               remaining: 1_000_000_000,
               remainingUnit: "tokens",
+              total: 1_000_000_000,
             },
             {
               id: "pack_2",
@@ -1159,6 +1160,7 @@ describe("usageQuotaProbe", () => {
               usedPercent: 0.1,
               remaining: 99_905_500,
               remainingUnit: "tokens",
+              total: 100_000_000,
             },
           ],
         },
