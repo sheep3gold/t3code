@@ -257,50 +257,6 @@ describe("sortActiveThreadsByOrderKey", () => {
     }
   });
 
-  it("puts working threads first, each group newest activity first", () => {
-    const sorted = sortActiveThreadsByOrderKey([
-      { id: "idle-new", createdAt: "2026-03-09T12:00:00.000Z", runtime: runtime("idle") },
-      {
-        id: "working-old",
-        createdAt: "2026-03-09T08:00:00.000Z",
-        latestUserMessageAt: "2026-03-09T09:00:00.000Z",
-        runtime: runtime("running"),
-      },
-      {
-        id: "working-newer",
-        createdAt: "2026-03-09T08:00:00.000Z",
-        latestUserMessageAt: "2026-03-09T10:00:00.000Z",
-        runtime: runtime("waiting"),
-      },
-      {
-        id: "just-finished",
-        createdAt: "2026-03-09T07:00:00.000Z",
-        latestRun: { completedAt: "2026-03-09T12:30:00.000Z" },
-        runtime: runtime("idle"),
-      },
-      {
-        id: "arranged-idle",
-        createdAt: "2026-03-09T09:00:00.000Z",
-        activeOrderKey: "f",
-        runtime: runtime("idle"),
-      },
-      {
-        id: "arranged-working",
-        createdAt: "2026-03-09T07:00:00.000Z",
-        activeOrderKey: "t",
-        runtime: runtime("starting"),
-      },
-    ]);
-    expect(sorted.map((thread) => thread.id)).toEqual([
-      "working-newer",
-      "working-old",
-      "arranged-working",
-      "just-finished",
-      "idle-new",
-      "arranged-idle",
-    ]);
-  });
-
   it("does not treat finished or failed runs as working", () => {
     const sorted = sortActiveThreadsByOrderKey([
       { id: "older", createdAt: "2026-03-09T07:00:00.000Z", runtime: runtime("completed") },

@@ -3,6 +3,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle";
 import * as Planetscale from "@alchemy.run/planetscale";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import type { EffectPgDatabase } from "drizzle-orm/effect-postgres";
 import * as Context from "effect/Context";
@@ -66,7 +67,7 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
       ? yield* Planetscale.PostgresDatabase("RelayPostgresDatabase", {
           name: "t3coderelay",
           region: { slug: "us-west" },
-          clusterSize: "PS_160",
+          clusterSize: "PS_320",
           migrations: { dir: schema.out, table: "relay_migrations" },
           replicas: 2,
         }).pipe(RemovalPolicy.retain())
@@ -90,15 +91,32 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
   return { branch, database, runtimeRole };
 });
 
+// Created in the PlanetScale dashboard on prod's main branch; Alchemy has no resource for it.
+// A dedicated bouncer runs off the primary node, so pooling no longer competes with Postgres for CPU.
+const RELAY_DEDICATED_PGBOUNCER = "relay";
+
 export const RelayHyperdrive = Effect.gen(function* () {
+  // Resolved lazily: self-hosted relays (RELAY_DATABASE_URL) never provision PlanetScale.
+  const planetscaleOrigin = Effect.gen(function* () {
+    const { stage } = yield* Alchemy.Stack;
+    const { runtimeRole } = yield* PlanetscaleDatabase;
+    // Through PgBouncer: direct connections cap Hyperdrive at Postgres's max_connections (100).
+    // PlanetScale routes `user|bouncer` on port 6432 to that dedicated bouncer.
+    return relayDatabaseMode(stage) === "shared-database"
+      ? Output.map(runtimeRole.pooledOrigin, (origin) => ({
+          ...origin,
+          user: `${origin.user}|${RELAY_DEDICATED_PGBOUNCER}`,
+        }))
+      : runtimeRole.pooledOrigin;
+  });
   return yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
     origin: externalDatabaseUrl
       ? externalHyperdriveOrigin(externalDatabaseUrl)
-      : (yield* PlanetscaleDatabase).runtimeRole.origin,
+      : yield* planetscaleOrigin,
     caching: {
       disabled: true,
     },
     // Free Cloudflare plans cap Hyperdrive origins at 20 connections.
-    originConnectionLimit: externalDatabaseUrl ? 20 : 40,
+    originConnectionLimit: externalDatabaseUrl ? 20 : 200,
   });
 });
