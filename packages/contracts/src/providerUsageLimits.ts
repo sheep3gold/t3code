@@ -28,6 +28,11 @@ export const ServerProviderUsageWindow = Schema.Struct({
   remaining: Schema.optional(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
   /** Unit label rendered next to `remaining` (`积分`, `credits`). */
   remainingUnit: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * What `remaining` is a share of, in the same unit, such as a prepaid pack's
+   * size. An account balance has none, so its proportion cannot be drawn.
+   */
+  total: Schema.optional(Schema.Number.check(Schema.isGreaterThan(0))),
 });
 export type ServerProviderUsageWindow = typeof ServerProviderUsageWindow.Type;
 

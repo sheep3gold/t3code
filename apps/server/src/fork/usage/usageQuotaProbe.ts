@@ -1618,6 +1618,7 @@ export const tianyiResourcesToLimits = (
       usedPercent: Math.round(Math.max(0, Math.min(100, (1 - value / init) * 100)) * 10) / 10,
       remaining: Math.round(Math.max(0, value) * scale),
       remainingUnit: "tokens",
+      total: Math.round(init * scale),
     };
     (isFree ? free : purchased).push(window);
   }
