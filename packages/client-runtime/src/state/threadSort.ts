@@ -5,11 +5,7 @@ import {
   LEADING_ORDER_TIER,
   pinOrderKeyBetween,
 } from "@t3tools/shared/pinOrderKey";
-import {
-  threadRuntimeIsActive,
-  type EnvironmentThreadShell,
-  type ThreadRuntimeSummary,
-} from "./models.ts";
+import { type EnvironmentThreadShell } from "./models.ts";
 
 export { generateSpreadPinOrderKeys, pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
 
@@ -193,8 +189,10 @@ export function planPinnedReorder(input: {
   /** Include retained keys from hidden rows; only orderedIds receive writes. */
   readonly keysById: ReadonlyMap<string, string | null | undefined>;
   readonly movedId: string;
+  readonly writableIds?: ReadonlySet<string>;
+  readonly topKey?: string | null;
 }): ReadonlyArray<{ readonly id: string; readonly orderKey: string }> {
-  const { orderedIds, keysById, movedId } = input;
+  const { orderedIds, keysById, movedId, writableIds, topKey } = input;
   const visibleIds = new Set(orderedIds);
   const reservedKeys = new Set(
     [...keysById].flatMap(([id, key]) => (!visibleIds.has(id) && key != null ? [key] : [])),
@@ -207,10 +205,43 @@ export function planPinnedReorder(input: {
   const afterKey = afterId != null ? (keysById.get(afterId) ?? null) : null;
   const beforeUsable = beforeId === null || beforeKey != null;
   const afterUsable = afterId === null || afterKey != null;
+  const between = (before: string | null, after: string | null) => {
+    const lower = before === null && topKey && (after === null || topKey < after) ? topKey : before;
+    let key = pinOrderKeyBetween(lower, after);
+    while (key !== null && reservedKeys.has(key)) key = pinOrderKeyBetween(key, after);
+    return key;
+  };
   if (beforeUsable && afterUsable) {
-    let key = pinOrderKeyBetween(beforeKey, afterKey);
-    while (key !== null && reservedKeys.has(key)) key = pinOrderKeyBetween(key, afterKey);
+    const key = between(beforeKey, afterKey);
     if (key !== null) return [{ id: movedId, orderKey: key }];
+  }
+  // Independent environments can give their pins the same key. Split just the smaller
+  // writable side of that tie, so an unrelated offline row can't block the move.
+  if (writableIds && beforeKey !== null && beforeKey === afterKey) {
+    const at = (index: number) => keysById.get(orderedIds[index]!) ?? null;
+    let left = movedIndex - 1;
+    let right = movedIndex + 1;
+    while (left > 0 && at(left - 1) === beforeKey) left--;
+    while (right + 1 < orderedIds.length && at(right + 1) === beforeKey) right++;
+    const sides = [
+      { start: left, end: movedIndex },
+      { start: movedIndex, end: right },
+    ];
+    if (right - movedIndex < movedIndex - left) sides.reverse();
+    for (const { start, end } of sides) {
+      let lower = start === 0 ? null : at(start - 1);
+      const upper = end + 1 === orderedIds.length ? null : at(end + 1);
+      const assignments = [];
+      for (let i = start; i <= end; i++) {
+        const id = orderedIds[i]!;
+        if (!writableIds.has(id)) break;
+        const orderKey = between(lower, upper);
+        if (orderKey === null) break;
+        assignments.push({ id, orderKey });
+        lower = orderKey;
+      }
+      if (assignments.length === end - start + 1) return assignments;
+    }
   }
   const keys = generateSpreadPinOrderKeys(orderedIds.length + reservedKeys.size)
     .filter((key) => !reservedKeys.has(key))
@@ -259,10 +290,6 @@ export function sortPinnedThreadsByOrderKey<
 /** Working tier of the active list: the thread's runtime has a run in
     flight (preparing through waiting). Read from the V2 runtime summary,
     the same source the working shelf uses. */
-export type ActiveThreadWorkingInput = {
-  readonly runtime?: ThreadRuntimeSummary | null | undefined;
-};
-
 /** Activity stamps for the rest of the active list. Not updatedAt: metadata
     writes (pin, rename, order keys) bump it and would reorder rows. All
     optional so older server shells keep typechecking. */
@@ -322,8 +349,11 @@ export function activeThreadSortKey(
   } & ActiveThreadActivityInput,
 ): string {
   if (thread.activeOrderKey != null) return thread.activeOrderKey;
-  let value =
-    IMPLIED_KEY_MAX_MS - Math.min(Math.max(activeThreadActivityMs(thread), 0), IMPLIED_KEY_MAX_MS);
+  return activeOrderKeyAt(activeThreadActivityMs(thread));
+}
+
+export function activeOrderKeyAt(timestamp: number): string {
+  let value = IMPLIED_KEY_MAX_MS - Math.min(Math.max(timestamp, 0), IMPLIED_KEY_MAX_MS);
   let digits = "";
   for (let index = 0; index < IMPLIED_KEY_WIDTH; index += 1) {
     digits = String.fromCharCode(97 + (value % 26)) + digits;
@@ -333,12 +363,6 @@ export function activeThreadSortKey(
   return `${LEADING_ORDER_TIER}${digits}n`;
 }
 
-/**
- * Active list order, one sort shared by web and mobile: running work leads,
- * then everything else by sort key, so a just-finished thread sits right under
- * the working ones and a manually arranged key keeps its run at the bottom of
- * the block.
- */
 export function sortActiveThreadsByOrderKey<
   T extends {
     readonly id: string;
@@ -346,27 +370,17 @@ export function sortActiveThreadsByOrderKey<
     readonly unsettledAt?: string | null | undefined;
     readonly activeOrderKey?: string | null | undefined;
     readonly environmentId?: string | undefined;
-  } & ActiveThreadWorkingInput &
-    ActiveThreadActivityInput,
->(threads: readonly T[]): T[] {
+  },
+>(threads: readonly T[], keyOf: (thread: T) => string = activeThreadSortKey): T[] {
   if (threads.length < 2) return [...threads];
-  const identityTiebreak = (left: T, right: T) =>
-    left.id.localeCompare(right.id) ||
-    (left.environmentId ?? "").localeCompare(right.environmentId ?? "");
-  const activity = new Map(threads.map((thread) => [thread, activeThreadActivityMs(thread)]));
-  const working: T[] = [];
-  const rest: T[] = [];
-  for (const thread of threads) {
-    (threadRuntimeIsActive(thread.runtime) ? working : rest).push(thread);
-  }
-  working.sort(
-    (left, right) => activity.get(right)! - activity.get(left)! || identityTiebreak(left, right),
-  );
-  const keys = new Map(rest.map((thread) => [thread, activeThreadSortKey(thread)]));
-  rest.sort((left, right) => {
+  const keys = new Map(threads.map((thread) => [thread, keyOf(thread)]));
+  return [...threads].sort((left, right) => {
     const leftKey = keys.get(left)!;
     const rightKey = keys.get(right)!;
-    return (leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0) || identityTiebreak(left, right);
+    return (
+      (leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0) ||
+      left.id.localeCompare(right.id) ||
+      (left.environmentId ?? "").localeCompare(right.environmentId ?? "")
+    );
   });
-  return [...working, ...rest];
 }
