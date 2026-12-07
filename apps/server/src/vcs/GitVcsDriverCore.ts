@@ -799,6 +799,17 @@ function checkoutFailureDetail(stderr: string): string {
     : "git checkout failed";
 }
 
+// DNS/connect failures, dropped TLS handshakes, and interrupted pack
+// transfers mean the remote (or the proxy in front of it) failed before
+// answering. A proxy pool reselecting a dead node produces exactly these
+// lines, and they clear within seconds, so the fetch retries them.
+const FETCH_UNREACHABLE_PATTERN =
+  /^(?:(?:fatal: |ssh: )?Could not resolve host(?:name)?\b|fatal: unable to access .+: (?:Could not resolve host|Failed to connect)\b|fatal: unable to access .+: (?:OpenSSL SSL_(?:connect|read|write):|SSL(?:Connect|Read|Write)\(\) return error|GnuTLS recv error|recv failure: Connection reset by peer|Connection reset by peer|Empty reply from server|Operation timed out|The requested URL returned error: 5\d\d|transfer closed with \d+ bytes remaining|unexpected disconnect while reading sideband packet|HTTP\/2 stream \d+ was not closed cleanly)|ssh: connect to host \S+ port \d+: (?:Connection timed out|Connection refused|Network is unreachable|Connection reset by peer)\b|fatal: (?:the remote end hung up unexpectedly|early EOF|(?:fetch-pack: )?unexpected disconnect while reading sideband packet)\b|error: RPC failed; |kex_exchange_identification: (?:read: Connection reset by peer|Connection closed by remote host)\b)/i;
+
+function isTransientFetchFailure(stderr: string): boolean {
+  return stderr.split(/\r?\n/).some((line) => FETCH_UNREACHABLE_PATTERN.test(line.trim()));
+}
+
 // Fetch stderr can carry credentials; persist only fixed diagnoses or generic failures.
 function fetchFailureDetail(stderr: string): string | undefined {
   const lines = stderr.split(/\r?\n/).map((line) => line.trim());
@@ -811,13 +822,7 @@ function fetchFailureDetail(stderr: string): string | undefined {
   ) {
     return "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry.";
   }
-  if (
-    lines.some((line) =>
-      /^(?:(?:fatal: |ssh: )?Could not resolve host(?:name)?\b|fatal: unable to access .+: (?:Could not resolve host|Failed to connect)\b|ssh: connect to host \S+ port \d+: (?:Connection timed out|Connection refused|Network is unreachable)\b)/i.test(
-        line,
-      ),
-    )
-  ) {
+  if (lines.some((line) => FETCH_UNREACHABLE_PATTERN.test(line))) {
     return "Git could not reach the remote. Check the server's network connection and remote host, then retry.";
   }
   if (
@@ -9199,6 +9204,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           (result) => !(result.exitCode !== 0 && isRefLockFailure(result.stderr)),
           (_result) => run,
         ),
+        // A proxy or network blip looks permanent enough to Git to fail the
+        // run here. Retrying for about a minute outlasts it; a real outage
+        // still fails with the same error after six retries.
+        Effect.repeat({
+          while: (result) => result.exitCode !== 0 && isTransientFetchFailure(result.stderr),
+          times: 6,
+          schedule: Schedule.exponential("1 second"),
+        }),
       );
     };
     const fetchAll = runFetch(args).pipe(

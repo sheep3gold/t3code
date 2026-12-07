@@ -1693,6 +1693,14 @@ it.effect.each([
     name: "DNS failure",
     stderr: "fatal: Could not resolve host: example.com",
     expected: "could not reach the remote",
+    attempts: 7,
+  },
+  {
+    name: "proxy dropped the connection",
+    stderr:
+      "fatal: unable to access 'https://example.com/repo': OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to example.com:443",
+    expected: "could not reach the remote",
+    attempts: 7,
   },
   {
     name: "missing remote",
@@ -1749,7 +1757,13 @@ it.effect.each([
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
     const cwd = yield* makeTmpDir();
-    const error = yield* driver.fetchRemote({ cwd, remoteName: "origin" }).pipe(Effect.flip);
+    const fiber = yield* driver
+      .fetchRemote({ cwd, remoteName: "origin" })
+      .pipe(Effect.flip, Effect.forkChild);
+    // The retry backoff sleeps on the TestClock; advance past it and past the
+    // ref-lock rerun, staying under each attempt's five-minute timeout.
+    yield* TestClock.adjust(Duration.minutes(4));
+    const error = yield* Fiber.join(fiber);
     assert.include(error.detail, scenario.expected);
     assert.equal(error.exitCode, 128);
     assert.equal(error.stderrLength, stderr.length);
@@ -1759,6 +1773,46 @@ it.effect.each([
     assert.notProperty(error, "stderr");
     assert.notProperty(error, "args");
     assert.equal(yield* Ref.get(attempts), "attempts" in scenario ? scenario.attempts : 1);
+  }).pipe(
+    Effect.provide(
+      layerServerConfig.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
+it.effect("fetches again until the remote is reachable", () =>
+  Effect.gen(function* () {
+    const attempts = yield* Ref.make(0);
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        if (!ChildProcess.isStandardCommand(command))
+          return yield* Effect.die("expected Git command");
+        if (command.args[0] !== "fetch") return makeNonRepositoryHandle();
+        const attempt = yield* Ref.updateAndGet(attempts, (count) => count + 1);
+        if (attempt > 2) return makeSuccessfulHandle("");
+        return ChildProcessSpawner.makeHandle({
+          ...makeNonRepositoryHandle(),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(128)),
+          stderr: Stream.encodeText(
+            Stream.make(
+              "fatal: unable to access 'https://example.com/repo': OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to example.com:443",
+            ),
+          ),
+        });
+      }),
+    );
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const cwd = yield* makeTmpDir();
+    const fiber = yield* driver
+      .fetchRemote({ cwd, remoteName: "origin", refName: "main" })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust(Duration.seconds(10));
+    yield* Fiber.join(fiber);
+    assert.equal(yield* Ref.get(attempts), 3);
   }).pipe(
     Effect.provide(
       layerServerConfig.pipe(
