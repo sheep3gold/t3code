@@ -25,6 +25,16 @@ import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 import { makeFactoryApiKeyResolver } from "./factoryApiKey.ts";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
+import * as AntigravityInstallation from "../../provider/AntigravityInstallation.ts";
+import {
+  type AntigravityCliRenewalError,
+  readAntigravityCliToken,
+  renewAntigravityCliToken,
+} from "./antigravityCredentials.ts";
 import { ensureGrokQuotaCredential } from "./grokCredentials.ts";
 import { ensureKiroOauthToken } from "./kiroCredentials.ts";
 
@@ -1080,9 +1090,6 @@ interface AntigravityQuotaGroup {
 }
 
 const ANTIGRAVITY_TOKEN_FILE = "antigravity-acp/acp_token.json";
-/** The 1.5 CLI keeps its sign-in here when file storage is forced; it stores no
- * OAuth client, so the access token can only be used as-is until it expires. */
-const ANTIGRAVITY_CLI_TOKEN_FILE = "antigravity-acp/antigravity-oauth-token";
 /**
  * Code Assist rejects a missing user agent. `antigravity/1.1.1` is accepted
  * but omits the Gemini pools.
@@ -1275,13 +1282,15 @@ export const antigravityQuotaWindows = (
 
 /**
  * Mirrors what the agent's `/usage` shows. The access token comes from the
- * legacy refresh-token file or the 1.5 CLI's token file and is never
- * persisted; both quota hosts ride the mihomo exit the instance uses.
+ * legacy refresh-token file or the 1.5 CLI's token file, renewed through
+ * `renew` when stale, and is never persisted; both quota hosts ride the mihomo
+ * exit the instance uses.
  */
 const antigravityProbe = Effect.fn("UsageQuotaProbe.antigravityProbe")(function* (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   profileDirectory: string,
+  renew: Effect.Effect<void, never, AntigravityInstallation.AntigravityInstallation>,
 ) {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const tokenExists = (file: string) =>
@@ -1329,30 +1338,21 @@ const antigravityProbe = Effect.fn("UsageQuotaProbe.antigravityProbe")(function*
     accessToken = refreshedAccess;
     projectId = field("project_id");
   } else {
-    if (!(yield* tokenExists(path.join(profileDirectory, ANTIGRAVITY_CLI_TOKEN_FILE)))) {
+    let token = yield* readAntigravityCliToken(profileDirectory);
+    if (token.tag === "stale") {
+      yield* renew;
+      token = yield* readAntigravityCliToken(profileDirectory);
+    }
+    if (token.tag === "missing") {
       return windowUnavailable(checkedAt, "Antigravity 未登录 Google 账号");
     }
-    const cliText = yield* fileSystem
-      .readFileString(path.join(profileDirectory, ANTIGRAVITY_CLI_TOKEN_FILE))
-      .pipe(Effect.mapError(probeError("antigravity")));
-    const cliStored = yield* decodeJson(cliText).pipe(Effect.mapError(probeError("antigravity")));
-    const token =
-      typeof cliStored === "object" && cliStored !== null
-        ? ((cliStored as { token?: unknown }).token as Record<string, unknown> | undefined)
-        : undefined;
-    const access = typeof token?.access_token === "string" ? token.access_token : "";
-    if (access.length === 0) {
-      return windowUnavailable(checkedAt, "Antigravity 未登录 Google 账号");
-    }
-    const nowMillis = DateTime.toEpochMillis(yield* DateTime.now);
-    const expiry = typeof token?.expiry === "string" ? token.expiry : "";
-    if (!(Date.parse(expiry) > nowMillis + 60_000)) {
+    if (token.tag === "stale") {
       return windowUnavailable(
         checkedAt,
-        "Antigravity 登录已过期，先启动一次 Antigravity 会话续期后刷新",
+        "Antigravity 登录已过期，自动续期没有成功；稍后刷新重试，仍失败请重新登录",
       );
     }
-    accessToken = access;
+    accessToken = token.accessToken;
   }
 
   const projectBody = yield* encodeJsonBody(
@@ -1752,6 +1752,41 @@ export const antigravityProfileDirectory = (stateDir: string, instanceKey: strin
   );
 
 /**
+ * Starts the instance's own CLI so it refreshes a stale Google sign-in, the way
+ * a session start would. Nothing is started on behalf of a disabled instance.
+ */
+const renewAntigravitySignIn = Effect.fn("UsageQuotaProbe.renewAntigravitySignIn")(function* (
+  settings: ServerSettings,
+  instanceKey: string,
+  profileDirectory: string,
+) {
+  const instance = settings.providerInstances[instanceKey as never];
+  if (instance === undefined || instance.enabled === false) return;
+  const configBinaryPath = ((instance.config ?? {}) as { binaryPath?: unknown }).binaryPath;
+  const binaryPath =
+    typeof configBinaryPath === "string" && configBinaryPath.trim().length > 0
+      ? configBinaryPath.trim()
+      : undefined;
+  const environment = yield* withVendorCliInstallPath(
+    yield* mergeProviderInstanceEnvironment(instance.environment),
+  );
+  yield* Effect.gen(function* () {
+    const installation = yield* AntigravityInstallation.AntigravityInstallation;
+    const executable = yield* installation.acquire(binaryPath, environment);
+    yield* renewAntigravityCliToken(executable.executablePath, profileDirectory, environment);
+  }).pipe(
+    Effect.scoped,
+    Effect.catch(
+      (error: AntigravityInstallation.AntigravityInstallationError | AntigravityCliRenewalError) =>
+        Effect.logWarning("Antigravity sign-in renewal failed", {
+          instanceKey,
+          detail: error.detail,
+        }),
+    ),
+  );
+});
+
+/**
  * The legacy→ACP migration (legacyForkProviderInstances) moves each config
  * value into the instance environment, so probes read both spellings. Matching
  * is by instance key because those instances now ride the `acpRegistry` driver.
@@ -1909,7 +1944,11 @@ export const readInstanceUsageLimits = Effect.fn("usageQuotaProbe.readInstanceUs
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
 
-    const run: Effect.Effect<ServerProviderUsageLimits, UsageQuotaProbeError> =
+    const run: Effect.Effect<
+      ServerProviderUsageLimits,
+      UsageQuotaProbeError,
+      AntigravityInstallation.AntigravityInstallation
+    > =
       probe.kind === "glm" && probe.home !== null
         ? glmProbe(client, fileSystem, path, probe.home)
         : probe.kind === "claudeOAuth" && probe.home !== null
@@ -1927,7 +1966,12 @@ export const readInstanceUsageLimits = Effect.fn("usageQuotaProbe.readInstanceUs
                     : probe.kind === "factory"
                       ? factoryProbe(probe.etcdKey)
                       : probe.kind === "antigravity" && probe.home !== null
-                        ? antigravityProbe(fileSystem, path, probe.home)
+                        ? antigravityProbe(
+                            fileSystem,
+                            path,
+                            probe.home,
+                            renewAntigravitySignIn(settings, instanceKey, probe.home),
+                          )
                         : probe.kind === "kiro" &&
                             probe.home !== null &&
                             probe.commandPath !== undefined

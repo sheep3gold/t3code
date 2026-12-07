@@ -10,6 +10,14 @@ import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as NodeNet from "node:net";
 
+import * as AntigravityInstallation from "../../provider/AntigravityInstallation.ts";
+import {
+  readAccessToken,
+  readStubAcpLog,
+  writeLiveCliToken,
+  writeStaleCliToken,
+  writeStubAcpCli,
+} from "./antigravityCredentials.testkit.ts";
 import {
   antigravityProfileDirectory,
   antigravityQuotaWindows,
@@ -21,7 +29,20 @@ import {
   tianyiResourcesToLimits,
 } from "./usageQuotaProbe.ts";
 
-const layers = Layer.merge(NodeServices.layer, FetchHttpClient.layer);
+/** The probe only asks for the Antigravity CLI to renew a stale sign-in; a
+ * test that renews one hands in its own. */
+const noAntigravityCli = Layer.succeed(AntigravityInstallation.AntigravityInstallation, {
+  acquire: () =>
+    Effect.fail(
+      new AntigravityInstallation.AntigravityInstallationError({
+        operation: "acquire",
+        detail: "not installed in this test",
+      }),
+    ),
+} as never);
+const probeServices = Layer.merge(NodeServices.layer, noAntigravityCli);
+
+const layers = Layer.merge(probeServices, FetchHttpClient.layer);
 
 type RecordedRequest = {
   url: string;
@@ -41,7 +62,7 @@ const stubClientByRoute = (
   requests: Array<RecordedRequest>,
 ) =>
   Layer.merge(
-    NodeServices.layer,
+    probeServices,
     Layer.succeed(
       HttpClient.HttpClient,
       HttpClient.make((request) => {
@@ -73,7 +94,7 @@ const stubClient = (
   requests: Array<{ url: string; authorization?: string | undefined }>,
 ) =>
   Layer.merge(
-    NodeServices.layer,
+    probeServices,
     Layer.succeed(
       HttpClient.HttpClient,
       HttpClient.make((request) => {
@@ -87,6 +108,65 @@ const stubClient = (
       }),
     ),
   );
+
+/** The 1.5 CLI's token file with an access token that has expired. */
+const STALE_CLI_TOKEN = '{"token":{"access_token":"ya29.stale","expiry":"2026-01-01T00:00:00Z"}}';
+
+/** A CONNECT exit that answers, then drops the tunnel before the TLS handshake.
+ * While held, probes ride it instead of the real mihomo exit. */
+const exit = NodeNet.createServer((socket) => {
+  socket.once("data", () => {
+    socket.end("HTTP/1.1 200 Connection established\r\n\r\n");
+  });
+});
+const droppedTunnelExit = Effect.acquireRelease(
+  Effect.promise(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        exit.once("error", reject);
+        exit.listen(0, "127.0.0.1", () => {
+          const address = exit.address();
+          if (address === null || typeof address === "string") {
+            reject(new Error("the fake exit has no port"));
+            return;
+          }
+          resolve(address.port);
+        });
+      }),
+  ),
+  () =>
+    Effect.sync(() => {
+      egressProxy.port = 7890;
+    }).pipe(
+      Effect.andThen(
+        Effect.promise(() => new Promise<void>((resolve) => exit.close(() => resolve()))),
+      ),
+    ),
+).pipe(
+  Effect.tap((port) =>
+    Effect.sync(() => {
+      egressProxy.port = port;
+    }),
+  ),
+);
+
+/** The installation as a renewal test sees it: one CLI handed in, never the managed runtime. */
+const installationWith = (executablePath: string) =>
+  Effect.provideService(AntigravityInstallation.AntigravityInstallation, {
+    acquire: () =>
+      Effect.succeed({
+        executablePath,
+        source: "override",
+        version: null,
+        managedVersionDirectory: null,
+      }),
+  } as never);
+
+/** An `antigravity_yx` profile holding only the CLI's stale token file, and a stub CLI beside it. */
+const staleCliProfile = (stateDir: string) => ({
+  tokenFile: writeStaleCliToken(antigravityProfileDirectory(stateDir, "antigravity_yx")),
+  stub: writeStubAcpCli(stateDir),
+});
 
 describe("usageQuotaProbe", () => {
   it.live("returns undefined for instances without a probe", () =>
@@ -603,15 +683,84 @@ describe("usageQuotaProbe", () => {
       assert.strictEqual(noToken?.unavailable?.reason, "probeFailed");
       assert.include(noToken?.unavailable?.message ?? "", "未登录");
 
-      // The 1.5 CLI's token file with an expired access token.
+      // A stale CLI token and no CLI to renew it: expired, not a probe crash.
       clearUsageQuotaProbeCache();
       yield* fileSystem.writeFileString(
         path.join(profile, "antigravity-acp", "antigravity-oauth-token"),
-        '{"token":{"access_token":"ya29.stale","expiry":"2026-01-01T00:00:00Z"}}',
+        STALE_CLI_TOKEN,
       );
       const expired = yield* readInstanceUsageLimits(settings, "antigravity", { stateDir });
       assert.strictEqual(expired?.unavailable?.reason, "probeFailed");
       assert.include(expired?.unavailable?.message ?? "", "已过期");
+    }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
+
+  it.live("antigravity probe renews a stale CLI sign-in through the instance's CLI", () =>
+    Effect.gen(function* () {
+      // Hermetic egress: the quota fetch that follows the renewal ends at a dropped tunnel.
+      yield* droppedTunnelExit;
+      clearUsageQuotaProbeCache();
+      const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const { tokenFile, stub } = staleCliProfile(stateDir);
+      const settings = {
+        providerInstances: { antigravity_yx: { driver: "antigravity" } },
+      } as never;
+
+      const limits = yield* readInstanceUsageLimits(settings, "antigravity_yx", { stateDir }).pipe(
+        installationWith(stub.path),
+      );
+
+      // The instance's own CLI renewed the sign-in and the token stage passed:
+      // only the dropped tunnel keeps the quota fetch from answering.
+      assert.strictEqual(readAccessToken(tokenFile), "renewed-token");
+      assert.deepStrictEqual(
+        readStubAcpLog(stub.log).map((entry) => entry.method),
+        ["initialize", "authenticate"],
+      );
+      assert.strictEqual(limits?.unavailable?.reason, "probeFailed");
+      assert.include(limits?.unavailable?.message ?? "", "未返回额度窗口");
+    }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
+
+  it.live("antigravity probe asks no CLI about a live CLI sign-in", () =>
+    Effect.gen(function* () {
+      yield* droppedTunnelExit;
+      clearUsageQuotaProbeCache();
+      const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const { tokenFile, stub } = staleCliProfile(stateDir);
+      writeLiveCliToken(tokenFile);
+      const settings = {
+        providerInstances: { antigravity_yx: { driver: "antigravity" } },
+      } as never;
+
+      const limits = yield* readInstanceUsageLimits(settings, "antigravity_yx", { stateDir }).pipe(
+        installationWith(stub.path),
+      );
+
+      // The stored sign-in carried the token stage; only the dropped tunnel
+      // keeps the quota fetch from answering.
+      assert.include(limits?.unavailable?.message ?? "", "未返回额度窗口");
+      assert.deepStrictEqual(readStubAcpLog(stub.log), []);
+    }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
+
+  it.live("antigravity probe starts no CLI for a disabled instance", () =>
+    Effect.gen(function* () {
+      yield* droppedTunnelExit;
+      clearUsageQuotaProbeCache();
+      const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const { tokenFile, stub } = staleCliProfile(stateDir);
+      const settings = {
+        providerInstances: { antigravity_yx: { driver: "antigravity", enabled: false } },
+      } as never;
+
+      const limits = yield* readInstanceUsageLimits(settings, "antigravity_yx", { stateDir }).pipe(
+        installationWith(stub.path),
+      );
+
+      assert.include(limits?.unavailable?.message ?? "", "已过期");
+      assert.strictEqual(readAccessToken(tokenFile), "ya29.stale");
+      assert.deepStrictEqual(readStubAcpLog(stub.log), []);
     }).pipe(Effect.scoped, Effect.provide(layers)),
   );
 
@@ -620,42 +769,8 @@ describe("usageQuotaProbe", () => {
     () => {
       // The exit's node drops the tunnel right after CONNECT. The TLS socket's
       // `error` for that has no listener on main, which kills the server process.
-      const exit = NodeNet.createServer((socket) => {
-        socket.once("data", () => {
-          socket.end("HTTP/1.1 200 Connection established\r\n\r\n");
-        });
-      });
-      const listen = Effect.promise(
-        () =>
-          new Promise<number>((resolve, reject) => {
-            exit.once("error", reject);
-            exit.listen(0, "127.0.0.1", () => {
-              const address = exit.address();
-              if (address === null || typeof address === "string") {
-                reject(new Error("the fake exit has no port"));
-                return;
-              }
-              resolve(address.port);
-            });
-          }),
-      );
-      const close = Effect.promise(
-        () => new Promise<void>((resolve) => exit.close(() => resolve())),
-      );
       return Effect.gen(function* () {
-        yield* Effect.acquireRelease(
-          listen.pipe(
-            Effect.tap((port) =>
-              Effect.sync(() => {
-                egressProxy.port = port;
-              }),
-            ),
-          ),
-          () =>
-            Effect.sync(() => {
-              egressProxy.port = 7890;
-            }).pipe(Effect.andThen(close)),
-        );
+        yield* droppedTunnelExit;
         clearUsageQuotaProbeCache();
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -1040,7 +1155,7 @@ describe("usageQuotaProbe", () => {
   it.effect("a transport failure is retried on the next read instead of staying cached", () => {
     let attempts = 0;
     const transportFailure = Layer.merge(
-      NodeServices.layer,
+      probeServices,
       Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((request) => {
@@ -1068,7 +1183,7 @@ describe("usageQuotaProbe", () => {
   it.effect("an HTTP answer such as 429 keeps the five-minute cache", () => {
     let attempts = 0;
     const rateLimited = Layer.merge(
-      NodeServices.layer,
+      probeServices,
       Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((request) => {
