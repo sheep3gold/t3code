@@ -461,12 +461,11 @@ export async function pickComposerImages(input: { readonly existingCount: number
 
 export type ComposerMediaSource = "library" | "camera";
 
+// Not `import("react-native")`: Metro's dynamic import reads every lazy getter on its index, and a
+// getter that throws in a release build becomes a fatal error that terminates the app.
 async function isCameraUnavailableIosSimulator(): Promise<boolean> {
-  const [{ Platform }, { isDevice }] = await Promise.all([
-    import("react-native"),
-    import("expo-device"),
-  ]);
-  return Platform.OS === "ios" && !isDevice;
+  const { isDevice, osName } = await import("expo-device");
+  return !isDevice && (osName === "iOS" || osName === "iPadOS");
 }
 
 export async function pickComposerMedia(input: {
