@@ -24,6 +24,7 @@ import {
   serializeWorkerError,
 } from "./CursorAgentSdkWorkerProtocol.ts";
 import * as CursorSdk from "./CursorSdk.ts";
+import { installCursorSdkProxy } from "./proxy.ts";
 import { runCursorTextGenerationInProcess } from "./textGeneration.ts";
 
 const CLOSE_GRACE = Duration.seconds(3);
@@ -601,6 +602,7 @@ export async function runCursorSdkWorker(
   platformLayer: Layer.Layer<FileSystem.FileSystem | Path.Path | Stdio.Stdio>,
 ): Promise<void> {
   scrubCursorWorkerEnvironment(process.env);
+  installCursorSdkProxy(process.env);
 
   // Reserve fd 1 exclusively for NDJSON frames; redirect stray SDK logs to stderr.
   const rawStdoutWrite = process.stdout.write.bind(process.stdout);
