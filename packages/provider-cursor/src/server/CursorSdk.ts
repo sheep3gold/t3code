@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { installCursorSdkProxy } from "./proxy.ts";
 import { loadCursorSdk, loadCursorSqlite } from "./sdk.ts";
 
 // The SDK leaves a shell-error promise unhandled, which would exit the server.
@@ -135,6 +136,9 @@ export class CursorSdk extends Context.Service<
 export const layer = Layer.effect(
   CursorSdk,
   Effect.gen(function* () {
+    // The main server and the SDK worker both build this layer. The SDK's
+    // http2 client ignores HTTPS_PROXY unless this runs in that process.
+    installCursorSdkProxy(process.env);
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         process.on("unhandledRejection", onUnhandledRejection);
