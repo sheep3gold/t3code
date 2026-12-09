@@ -95,6 +95,19 @@ export const RelayObservability = Effect.gen(function* () {
     ),
   });
 
+  // Read by the database health cron for Hyperdrive pool sizes.
+  const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
+  const analyticsToken = yield* Cloudflare.ApiToken.AccountApiToken("RelayAnalyticsToken", {
+    name: relayResourceNameForStage("t3-code-relay-analytics-read", stage),
+    policies: [
+      {
+        effect: "allow",
+        permissionGroups: ["Account Analytics Read"],
+        resources: { [`com.cloudflare.api.account.${accountId}`]: "*" },
+      },
+    ],
+  });
+
   const mobileSourceMaps = (yield* sourceMapsEnabled)
     ? yield* Cloudflare.R2.Bucket("MobileSourceMapsBucket", {
         name: mobileSourceMapsBucketName(stage),
@@ -102,7 +115,6 @@ export const RelayObservability = Effect.gen(function* () {
         forceDestroy: stage !== "prod",
       })
     : undefined;
-
   yield* Axiom.View("RelayRecentSpansView", {
     name: relayResourceNameForStage("t3-code-relay-recent-spans", stage),
     description: "Recent relay HTTP request spans.",
@@ -122,6 +134,7 @@ export const RelayObservability = Effect.gen(function* () {
     mobileMetrics,
     mobileTelemetryIngestToken,
     mobileSourceMaps,
+    analyticsToken,
   } as const;
 });
 
