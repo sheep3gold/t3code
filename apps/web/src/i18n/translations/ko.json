@@ -246,7 +246,7 @@
   "e28156d40450a085": "Connect an environment and add a project before scheduling an agent task.",
   "1a07fe8cf7b52095": "실패한 스레드 자동 재시도",
   "850e6b93f141a77d": "사용량 한도 폴백 모델",
-  "ab0e9238215b314b": "일시적인 공급자 또는 연결 오류 후 스레드를 최대 세 번까지 이어갑니다. 사용량 한도와 중지된 실행은 다시 시도하지 않습니다.",
+  "8323d45af82162c4": "일시적인 공급자 또는 연결 오류 후 스레드를 최대 세 번까지 이어갑니다. 프록시 노드 전환일 수 있는 공급자 차단은 시도 사이에 5분을 기다립니다. 사용량 한도와 중지된 실행은 다시 시도하지 않습니다.",
   "400280b24ee79301": "사용량 한도로 멈춘 실행을 이 모델로 전환해 재시간을 기다리지 않고 즉시 이어갑니다.",
   "59a13b933e8ad50a": "사용량 한도 폴백 모델을 기본값으로 재설정",
   "170456c2f9870259": "Could not load skill",
@@ -311,7 +311,7 @@
     "?"
   ],
   "02d36823e3afed7d": "This archives the skill and its files under the Claude config directory, removing it from the `$` menu. Other providers' skills are not changed.",
-  "4455016e3c1e6228": "오류 실패 재시도 일시적 공급자 연결 계속",
+  "980f877d4556ef66": "오류 실패 재시도 일시적 공급자 연결 계속 차단 지침 5분",
   "8d5e260731450183": "사용량 쿼터 속도 제한 전환 모델 폴백 자동 계속",
   "89257a5d2d21ec89": "예약 작업",
   "76254832a0fe1d66": "Workflow admin",

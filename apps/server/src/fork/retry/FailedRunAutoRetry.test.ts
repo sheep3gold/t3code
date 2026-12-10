@@ -23,6 +23,7 @@ import {
   type AutoRetryOriginMessage,
   autoRetryCommand,
   autoRetryOriginMessageId,
+  isDelayedAutoRetryFailure,
   isTransientFailure,
   MAX_AUTO_RETRY_ATTEMPTS,
   startFailedRunAutoRetry,
@@ -36,6 +37,14 @@ const apiError: OrchestrationV2ProviderFailure = {
   class: "provider_error",
   message: "Claude gave up after repeated API errors.",
   code: "api_error",
+  retryable: null,
+};
+
+const guidelinesBlock: OrchestrationV2ProviderFailure = {
+  class: "provider_error",
+  message:
+    "Request blocked We are unable to complete this request because it was blocked under the model provider's usage guidelines. Try a less sensitive prompt.",
+  code: null,
   retryable: null,
 };
 
@@ -148,6 +157,12 @@ describe("FailedRunAutoRetry", () => {
     expect(isTransientFailure({ ...apiError, class: "unknown", retryable: true })).toBe(true);
     // A provider error without a code is a local guard such as an oversized handoff.
     expect(isTransientFailure({ ...apiError, code: null })).toBe(false);
+    expect(isTransientFailure(guidelinesBlock)).toBe(false);
+    expect(isDelayedAutoRetryFailure(guidelinesBlock)).toBe(true);
+    expect(isDelayedAutoRetryFailure({ ...guidelinesBlock, retryable: false })).toBe(false);
+    expect(
+      isDelayedAutoRetryFailure({ ...apiError, code: null, message: "Provider turn failed." }),
+    ).toBe(false);
     expect(isTransientFailure({ ...apiError, retryable: false })).toBe(false);
     expect(isTransientFailure({ ...apiError, class: "usage_limit", retryable: true })).toBe(false);
     expect(isTransientFailure({ ...apiError, class: "permission_error" })).toBe(false);
@@ -229,6 +244,16 @@ describe("FailedRunAutoRetry", () => {
     expect(
       autoRetryCommand(projection([failed], { ...apiError, class: "usage_limit" }), id),
     ).toBeNull();
+    // A usage-guidelines block is retried, and the same three-try cap applies.
+    expect(autoRetryCommand(projection([failed], guidelinesBlock), id)?.commandId).toBe(
+      "auto-retry:1:run-2",
+    );
+    expect(
+      autoRetryCommand(
+        projection([run("run-5", 5, "failed", "auto-retry:3:run-2")], guidelinesBlock),
+        "run-5" as OrchestrationV2Run["id"],
+      ),
+    ).toBeNull();
   });
 
   it.effect.each([false, true])("retries immediately with recovered progress=%s", (recovered) =>
@@ -287,6 +312,95 @@ describe("FailedRunAutoRetry", () => {
           ? { attachments: [], text: expect.stringContaining("Continue where you left off") }
           : { attachments: [imageAttachment], text: expect.stringContaining("看看这几张图") },
       );
+    }),
+  );
+
+  it.effect("retries a usage-guidelines block five minutes later, and not before", () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Deferred.make<OrchestrationV2ServerCommand>();
+      const failed = run("run-2", 2, "failed");
+      const snapshot = projection([failed], guidelinesBlock);
+      const event: OrchestrationV2DomainEvent = {
+        id: EventId.make("event-blocked"),
+        threadId: failed.threadId,
+        occurredAt: at(2),
+        type: "run.updated",
+        payload: failed,
+      };
+      const layer = Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.fromIterable([event]),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadRecords: () => Effect.succeed({ ...snapshot, messages: [] } as never),
+        }),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          dispatch: (command) =>
+            Deferred.succeed(dispatched, command).pipe(
+              Effect.andThen(Effect.succeed({ sequence: 1, storedEvents: [] })),
+            ),
+        }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({ autoRetryFailedThreads: true } as never),
+        }),
+      );
+      // No TestClock.layer() here: the retry must sleep on the clock this test adjusts.
+      yield* startFailedRunAutoRetry.pipe(Effect.provide(layer));
+      // Let the detached retry reach its sleep before moving the clock.
+      yield* TestClock.adjust(0);
+      yield* TestClock.adjust("4 minutes");
+      expect(yield* Deferred.isDone(dispatched)).toBe(false);
+      yield* TestClock.adjust("1 minute");
+      const command = yield* Deferred.await(dispatched);
+      expect(command).toMatchObject({
+        commandId: "auto-retry:1:run-2",
+        text: expect.stringContaining("Automatic retry 1/3"),
+      });
+    }),
+  );
+
+  it.effect("drops a delayed retry when the thread moves on during the wait", () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Deferred.make<OrchestrationV2ServerCommand>();
+      const failed = run("run-2", 2, "failed");
+      const movedOn = projection([failed, run("run-3", 3, "running")], guidelinesBlock);
+      const blocked = projection([failed], guidelinesBlock);
+      let reads = 0;
+      const event: OrchestrationV2DomainEvent = {
+        id: EventId.make("event-blocked"),
+        threadId: failed.threadId,
+        occurredAt: at(2),
+        type: "run.updated",
+        payload: failed,
+      };
+      const layer = Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.fromIterable([event]),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadRecords: (_threadId, _records, filter) => {
+            if (filter?.messageIds === undefined) reads += 1;
+            return Effect.succeed({
+              ...(reads === 1 ? blocked : movedOn),
+              messages: [],
+            } as never);
+          },
+        }),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          dispatch: (command) =>
+            Deferred.succeed(dispatched, command).pipe(
+              Effect.andThen(Effect.succeed({ sequence: 1, storedEvents: [] })),
+            ),
+        }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({ autoRetryFailedThreads: true } as never),
+        }),
+      );
+      yield* startFailedRunAutoRetry.pipe(Effect.provide(layer));
+      yield* TestClock.adjust(0);
+      yield* TestClock.adjust("5 minutes");
+      expect(reads).toBe(2);
+      expect(yield* Deferred.isDone(dispatched)).toBe(false);
     }),
   );
 

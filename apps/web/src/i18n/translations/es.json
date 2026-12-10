@@ -246,7 +246,7 @@
   "e28156d40450a085": "Connect an environment and add a project before scheduling an agent task.",
   "1a07fe8cf7b52095": "Reintentar automáticamente los hilos fallidos",
   "850e6b93f141a77d": "Modelo de respaldo al alcanzar el límite de uso",
-  "ab0e9238215b314b": "Continúa un hilo tras un error transitorio del proveedor o de conexión, hasta tres veces. Los límites de uso y las ejecuciones detenidas no se reintentan.",
+  "8323d45af82162c4": "Continúa un hilo tras un error transitorio del proveedor o de conexión, hasta tres veces. Un bloqueo del proveedor que puede ser un cambio de nodo del proxy espera cinco minutos entre intentos. Los límites de uso y las ejecuciones detenidas no se reintentan.",
   "400280b24ee79301": "Cambia las paradas por límite de uso a este modelo y continúa de inmediato, en lugar de esperar la hora de reinicio.",
   "59a13b933e8ad50a": "Restablecer el modelo de respaldo del límite de uso al valor predeterminado",
   "170456c2f9870259": "Could not load skill",
@@ -311,7 +311,7 @@
     "?"
   ],
   "02d36823e3afed7d": "This archives the skill and its files under the Claude config directory, removing it from the `$` menu. Other providers' skills are not changed.",
-  "4455016e3c1e6228": "error fallo reintento transitorio proveedor conexión continuar",
+  "980f877d4556ef66": "error fallo reintento transitorio proveedor conexión continuar bloqueo directrices cinco minutos",
   "8d5e260731450183": "uso cuota límite cambiar modelo respaldo automático continuar",
   "89257a5d2d21ec89": "Programaciones",
   "76254832a0fe1d66": "Workflow admin",

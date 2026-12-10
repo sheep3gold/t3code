@@ -246,7 +246,7 @@
   "e28156d40450a085": "Connect an environment and add a project before scheduling an agent task.",
   "1a07fe8cf7b52095": "Auto-retry failed threads",
   "850e6b93f141a77d": "Usage limit fallback model",
-  "ab0e9238215b314b": "Continue a thread after a transient provider or connection error, up to three times. Usage limits and stopped runs are not retried.",
+  "8323d45af82162c4": "Continue a thread after a transient provider or connection error, up to three times. A provider block that may be a proxy node switch waits five minutes between tries. Usage limits and stopped runs are not retried.",
   "400280b24ee79301": "Switch usage-limit stops to this model and continue immediately, instead of waiting for the reset time.",
   "59a13b933e8ad50a": "Reset usage limit fallback model to default",
   "170456c2f9870259": "Could not load skill",
@@ -311,7 +311,7 @@
     "?"
   ],
   "02d36823e3afed7d": "This archives the skill and its files under the Claude config directory, removing it from the `$` menu. Other providers' skills are not changed.",
-  "4455016e3c1e6228": "error failure retry transient provider connection api continue",
+  "980f877d4556ef66": "error failure retry transient provider connection api continue blocked guidelines",
   "8d5e260731450183": "usage quota rate limit switch model fallback auto continue",
   "89257a5d2d21ec89": "Schedules",
   "76254832a0fe1d66": "Workflow admin",

@@ -546,7 +546,9 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "auto-retry-failed-threads",
     title: msg("Auto-retry failed threads"),
     to: "/settings/threads",
-    searchTerms: [msg("error failure retry transient provider connection api continue")],
+    searchTerms: [
+      msg("error failure retry transient provider connection api continue blocked guidelines"),
+    ],
   },
   {
     id: "usage-limit-fallback-model",

@@ -49,6 +49,23 @@ export function isTransientFailure(failure: OrchestrationV2ProviderFailure | nul
   return failure.class === "provider_error" && failure.code !== null;
 }
 
+export const AUTO_RETRY_DELAY_MS = 5 * 60 * 1000;
+
+// A proxy mid node-switch returns this same refusal and is ready a few minutes later.
+const PROXY_NODE_BLOCK = /request blocked\b[\s\S]{0,500}\busage guidelines\b/i;
+
+/** A usage-guidelines block. Retried on a delay, not with the immediate path. */
+export function isDelayedAutoRetryFailure(failure: OrchestrationV2ProviderFailure | null): boolean {
+  if (failure === null || failure.retryable === false) return false;
+  if (
+    failure.class === "usage_limit" ||
+    failure.class === "permission_error" ||
+    failure.class === "validation_error"
+  )
+    return false;
+  return PROXY_NODE_BLOCK.test(failure.message);
+}
+
 /** Persisted progress breaks a failure streak, including across server restarts. */
 export function retryLineage(
   run: Pick<OrchestrationV2Run, "id" | "userMessageId">,
@@ -83,7 +100,7 @@ export function canAutoRetry(
 ): boolean {
   return (
     run.status === "failed" &&
-    isTransientFailure(failure) &&
+    (isTransientFailure(failure) || isDelayedAutoRetryFailure(failure)) &&
     retryLineage(run, turnItems).attempt < MAX_AUTO_RETRY_ATTEMPTS
   );
 }

@@ -246,7 +246,7 @@
   "e28156d40450a085": "Connect an environment and add a project before scheduling an agent task.",
   "1a07fe8cf7b52095": "Relancer automatiquement les fils échoués",
   "850e6b93f141a77d": "Modèle de repli en cas de dépassement de quota",
-  "ab0e9238215b314b": "Relance un fil après une erreur transitoire du fournisseur ou de connexion, jusqu'à trois fois. Les limites d'utilisation et les exécutions arrêtées ne sont pas réessayées.",
+  "8323d45af82162c4": "Relance un fil après une erreur transitoire du fournisseur ou de connexion, jusqu'à trois fois. Un blocage du fournisseur qui peut être un changement de nœud du proxy attend cinq minutes entre les essais. Les limites d'utilisation et les exécutions arrêtées ne sont pas réessayées.",
   "400280b24ee79301": "Bascule les arrêts pour limite d'utilisation sur ce modèle et continue immédiatement, au lieu d'attendre l'heure de réinitialisation.",
   "59a13b933e8ad50a": "Réinitialiser le modèle de repli du quota à la valeur par défaut",
   "170456c2f9870259": "Could not load skill",
@@ -311,7 +311,7 @@
     "?"
   ],
   "02d36823e3afed7d": "This archives the skill and its files under the Claude config directory, removing it from the `$` menu. Other providers' skills are not changed.",
-  "4455016e3c1e6228": "erreur échec réessayer transitoire fournisseur connexion continuer",
+  "980f877d4556ef66": "erreur échec réessayer transitoire fournisseur connexion continuer bloqué consignes cinq minutes",
   "8d5e260731450183": "utilisation quota limite basculer modèle repli automatique continuer",
   "89257a5d2d21ec89": "Planifications",
   "76254832a0fe1d66": "Workflow admin",
