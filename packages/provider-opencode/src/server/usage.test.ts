@@ -394,6 +394,12 @@ describe("openCodeUsageReader", () => {
         sources.map((source) => source.dir).sort(),
         [defaultRoot, instanceRoot, xdgRoot].sort(),
       );
+      const owners = new Map(
+        sources.map((source) => [source.dir, [...(source.instanceIds ?? [])].sort()]),
+      );
+      assert.deepStrictEqual(owners.get(defaultRoot), ["opencode", "opencode-list"]);
+      assert.deepStrictEqual(owners.get(instanceRoot), ["opencode-list"]);
+      assert.deepStrictEqual(owners.get(xdgRoot), ["opencode-xdg"]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
