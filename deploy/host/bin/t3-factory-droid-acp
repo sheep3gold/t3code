@@ -64,7 +64,8 @@ if (etcdKey) {
 }
 
 const droid = env.T3_FACTORY_DROID_BIN?.trim() || "droid";
-const child = spawn(droid, ["exec", "--input-format", "acp", "-o", "acp", ...process.argv.slice(2)], {
+// `-o acp` alone selects ACP stdio; Droid 1.x rejects `--input-format acp`.
+const child = spawn(droid, ["exec", "-o", "acp", ...process.argv.slice(2)], {
   env,
   stdio: "inherit",
 });
