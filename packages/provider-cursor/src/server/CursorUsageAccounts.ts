@@ -278,6 +278,15 @@ const make = Effect.gen(function* () {
       );
       const uniqueApiKeys = [...new Set(apiKeys.filter((apiKey) => apiKey !== undefined))];
       if (uniqueApiKeys.length > 0) {
+        // A key may be set on several instances; the account source is shared, so every
+        // instance naming the key is an owner of the usage it reads.
+        const keyInstances = new Map<string, ProviderInstanceId[]>();
+        for (const [index, apiKey] of apiKeys.entries()) {
+          if (apiKey === undefined) continue;
+          const instance = instances[index];
+          if (instance === undefined) continue;
+          keyInstances.set(apiKey, [...(keyInstances.get(apiKey) ?? []), instance.instanceId]);
+        }
         const sources: ReadonlyArray<ProviderUsageScan | null> = yield* Effect.forEach(
           uniqueApiKeys,
           (apiKey) =>
@@ -286,6 +295,12 @@ const make = Effect.gen(function* () {
               windowStartMs,
               retentionCutoffMs,
               awaitRefresh,
+            ).pipe(
+              Effect.map((source) =>
+                source === null
+                  ? null
+                  : { ...source, instanceIds: keyInstances.get(apiKey) ?? [] },
+              ),
             ),
           { concurrency: 2 },
         );
@@ -298,9 +313,12 @@ const make = Effect.gen(function* () {
         for (const source of sources) {
           if (source === null) continue;
           const kept = byAccount.get(source.dir);
-          if (kept === undefined || rank(source) > rank(kept)) {
-            byAccount.set(source.dir, source);
-          }
+          byAccount.set(source.dir, {
+            ...(kept === undefined || rank(source) > rank(kept) ? source : kept),
+            instanceIds: [
+              ...new Set([...(kept?.instanceIds ?? []), ...(source.instanceIds ?? [])]),
+            ],
+          });
         }
         return [...byAccount.values()];
       }

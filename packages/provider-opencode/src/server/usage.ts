@@ -1,5 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Uses nanosecond stat timestamps (mtimeNs/ctimeNs) for reliable snapshot caching.
 import * as NodeFSP from "node:fs/promises";
+import type { ProviderInstanceId } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
   totalTokens,
@@ -868,9 +869,13 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
   }) {
     if (stateDir !== undefined) yield* loadDiskCacheForStateDir(stateDir);
     const path = yield* Path.Path;
-    const roots = new Set<string>();
+    // Several instances may share one data directory (default home, OPENCODE_DATA_DIR,
+    // XDG_DATA_HOME); every owner gets the same usage, the way transcript readers attribute.
+    const roots = new Map<string, ProviderInstanceId[]>();
     for (const instance of instances) {
-      for (const root of yield* resolveOpenCodeDataDirs(instance.environment)) roots.add(root);
+      for (const root of yield* resolveOpenCodeDataDirs(instance.environment)) {
+        roots.set(root, [...(roots.get(root) ?? []), instance.instanceId]);
+      }
     }
     const filterFiles = (
       files: readonly { readonly path: string; readonly records: readonly UsageRecord[] }[],
@@ -882,7 +887,7 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
     const nowMs = yield* Clock.currentTimeMillis;
     return yield* Effect.forEach(
       roots,
-      (dir) =>
+      ([dir, instanceIds]) =>
         Effect.gen(function* () {
           const cachedRoot = rootScanCache.get(dir);
           if (
@@ -896,6 +901,7 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
               dir,
               files: cachedRoot.missing && !cachedRoot.error ? null : filterFiles(cachedRoot.files),
               status: cachedRoot.error ? ("partial" as const) : ("ok" as const),
+              instanceIds,
               ...(cachedRoot.error ? { message: "Some OpenCode history could not be read." } : {}),
             };
           }
@@ -907,6 +913,7 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
                 dir,
                 files: filtered,
                 status: cachedRoot.error ? ("partial" as const) : ("ok" as const),
+                instanceIds,
                 ...(cachedRoot.error
                   ? { message: "Some OpenCode history could not be read." }
                   : {}),
@@ -960,6 +967,7 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
                   dir,
                   files: dedupedFiles,
                   status: hasMissingTables ? ("partial" as const) : ("ok" as const),
+                  instanceIds,
                   ...(hasMissingTables
                     ? { message: "Some OpenCode history could not be read." }
                     : {}),
@@ -978,6 +986,7 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
             dir,
             files: result.missing && !result.error ? null : result.files,
             status: result.error ? ("partial" as const) : ("ok" as const),
+            instanceIds,
             ...(result.error ? { message: "Some OpenCode history could not be read." } : {}),
           };
         }),
