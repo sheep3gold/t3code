@@ -246,7 +246,7 @@
   "e28156d40450a085": "Connect an environment and add a project before scheduling an agent task.",
   "1a07fe8cf7b52095": "Fehlgeschlagene Threads automatisch wiederholen",
   "850e6b93f141a77d": "Fallback-Modell bei Nutzungslimit",
-  "ab0e9238215b314b": "Setzt einen Thread nach einem vorübergehenden Anbieter- oder Verbindungsfehler fort, bis zu drei Mal. Nutzungslimits und angehaltene Läufe werden nicht wiederholt.",
+  "8323d45af82162c4": "Setzt einen Thread nach einem vorübergehenden Anbieter- oder Verbindungsfehler fort, bis zu drei Mal. Eine Anbietersperre, die ein Proxy-Knotenwechsel sein kann, wartet fünf Minuten zwischen den Versuchen. Nutzungslimits und angehaltene Läufe werden nicht wiederholt.",
   "400280b24ee79301": "Wechselt bei einem Nutzungslimit-Stopp zu diesem Modell und setzt sofort fort, statt auf die Zurücksetzungszeit zu warten.",
   "59a13b933e8ad50a": "Fallback-Modell bei Nutzungslimit auf Standard zurücksetzen",
   "170456c2f9870259": "Could not load skill",
@@ -311,7 +311,7 @@
     "?"
   ],
   "02d36823e3afed7d": "This archives the skill and its files under the Claude config directory, removing it from the `$` menu. Other providers' skills are not changed.",
-  "4455016e3c1e6228": "fehler ausfall wiederholen flüchtig provider verbindung fortsetzen",
+  "980f877d4556ef66": "fehler ausfall wiederholen flüchtig provider verbindung fortsetzen blockiert richtlinien fünf minuten",
   "8d5e260731450183": "nutzung kontingent rate limit wechsel modell fallback automatisch fortsetzen",
   "89257a5d2d21ec89": "Zeitpläne",
   "76254832a0fe1d66": "Workflow admin",

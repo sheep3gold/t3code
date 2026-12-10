@@ -246,7 +246,7 @@
   "e28156d40450a085": "Connect an environment and add a project before scheduling an agent task.",
   "1a07fe8cf7b52095": "Försök misslyckade trådar automatiskt igen",
   "850e6b93f141a77d": "Reservmodell vid användningsgräns",
-  "ab0e9238215b314b": "Fortsätter en tråd efter ett tillfälligt fel från provider eller anslutning, upp till tre gånger. Användningsgränser och stoppade körningar görs inte om.",
+  "8323d45af82162c4": "Fortsätter en tråd efter ett tillfälligt fel från provider eller anslutning, upp till tre gånger. En providerblockering som kan vara ett proxy-nodbyte väntar fem minuter mellan försöken. Användningsgränser och stoppade körningar görs inte om.",
   "400280b24ee79301": "Växlar stopp på grund av användningsgräns till den här modellen och fortsätter omedelbart i stället för att vänta på återställningstiden.",
   "59a13b933e8ad50a": "Återställ reservmodellen för användningsgräns till standard",
   "170456c2f9870259": "Could not load skill",
@@ -311,7 +311,7 @@
     "?"
   ],
   "02d36823e3afed7d": "This archives the skill and its files under the Claude config directory, removing it from the `$` menu. Other providers' skills are not changed.",
-  "4455016e3c1e6228": "fel misslyckande försök igen tillfällig provider anslutning fortsätt",
+  "980f877d4556ef66": "fel misslyckande försök igen tillfällig provider anslutning fortsätt blockerad riktlinjer fem minuter",
   "8d5e260731450183": "användning kvot hastighetsbegränsning växla modell reserv automatiskt fortsätt",
   "89257a5d2d21ec89": "Scheman",
   "76254832a0fe1d66": "Workflow admin",

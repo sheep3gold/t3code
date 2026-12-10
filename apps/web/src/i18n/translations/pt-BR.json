@@ -246,7 +246,7 @@
   "e28156d40450a085": "Connect an environment and add a project before scheduling an agent task.",
   "1a07fe8cf7b52095": "Repetir automaticamente threads com falha",
   "850e6b93f141a77d": "Modelo de reserva ao atingir o limite de uso",
-  "ab0e9238215b314b": "Retoma uma thread após um erro transitório do provedor ou de conexão, até três vezes. Limites de uso e execuções interrompidas não são repetidos.",
+  "8323d45af82162c4": "Retoma uma thread após um erro transitório do provedor ou de conexão, até três vezes. Um bloqueio do provedor que pode ser uma troca de nó do proxy espera cinco minutos entre as tentativas. Limites de uso e execuções interrompidas não são repetidos.",
   "400280b24ee79301": "Troca as paradas por limite de uso para este modelo e continua imediatamente, em vez de esperar o horário de redefinição.",
   "59a13b933e8ad50a": "Redefinir o modelo de reserva do limite de uso para o padrão",
   "170456c2f9870259": "Could not load skill",
@@ -311,7 +311,7 @@
     "?"
   ],
   "02d36823e3afed7d": "This archives the skill and its files under the Claude config directory, removing it from the `$` menu. Other providers' skills are not changed.",
-  "4455016e3c1e6228": "erro falha repetir transitório provedor conexão continuar",
+  "980f877d4556ef66": "erro falha repetir transitório provedor conexão continuar bloqueio diretrizes cinco minutos",
   "8d5e260731450183": "uso cota limite trocar modelo reserva automático continuar",
   "89257a5d2d21ec89": "Agendamentos",
   "76254832a0fe1d66": "Workflow admin",

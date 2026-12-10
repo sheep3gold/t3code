@@ -2144,7 +2144,7 @@ export function ThreadsSettingsPanel() {
         <SettingsRow
           serverScoped
           {...setting("auto-retry-failed-threads")}
-          description={gt`Continue a thread after a transient provider or connection error, up to three times. Usage limits and stopped runs are not retried.`}
+          description={gt`Continue a thread after a transient provider or connection error, up to three times. A provider block that may be a proxy node switch waits five minutes between tries. Usage limits and stopped runs are not retried.`}
           settingKeys={["autoRetryFailedThreads"]}
           control={
             <ScopedSwitch

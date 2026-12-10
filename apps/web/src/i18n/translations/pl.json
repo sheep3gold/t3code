@@ -246,7 +246,7 @@
   "e28156d40450a085": "Connect an environment and add a project before scheduling an agent task.",
   "1a07fe8cf7b52095": "Automatycznie ponawiaj nieudane wątki",
   "850e6b93f141a77d": "Rezerwowy model limitu użycia",
-  "ab0e9238215b314b": "Wznawia wątek po przejściowym błędzie dostawcy lub połączenia, do trzech razy. Limity użycia i zatrzymane przebiegi nie są ponawiane.",
+  "8323d45af82162c4": "Wznawia wątek po przejściowym błędzie dostawcy lub połączenia, do trzech razy. Blokada dostawcy, która może być przełączeniem węzła proxy, czeka pięć minut między próbami. Limity użycia i zatrzymane przebiegi nie są ponawiane.",
   "400280b24ee79301": "Przełącza zatrzymania z powodu limitu użycia na ten model i kontynuuje natychmiast, zamiast czekać na czas resetowania.",
   "59a13b933e8ad50a": "Resetuj model rezerwowy limitu użycia do domyślnego",
   "170456c2f9870259": "Could not load skill",
@@ -311,7 +311,7 @@
     "?"
   ],
   "02d36823e3afed7d": "This archives the skill and its files under the Claude config directory, removing it from the `$` menu. Other providers' skills are not changed.",
-  "4455016e3c1e6228": "błąd niepowodzenie ponów przejściowy dostawca połączenie kontynuuj",
+  "980f877d4556ef66": "błąd niepowodzenie ponów przejściowy dostawca połączenie kontynuuj blokada wytyczne pięć minut",
   "8d5e260731450183": "użycie limit przydziału przełącz model rezerwowy automatycznie kontynuuj",
   "89257a5d2d21ec89": "Harmonogramy",
   "76254832a0fe1d66": "Workflow admin",

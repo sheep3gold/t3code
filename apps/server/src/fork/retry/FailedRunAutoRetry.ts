@@ -11,6 +11,7 @@ import {
   latestExecutedRun,
   latestRootProviderFailure,
 } from "@t3tools/shared/orchestrationV2ThreadError";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
@@ -20,15 +21,22 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import { forkParked } from "../../serverActivation.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import {
+  AUTO_RETRY_DELAY_MS,
   AUTO_RETRY_OUTPUT_ITEM_TYPES,
   AUTO_RETRY_PROGRESS_ITEM_TYPES,
   canAutoRetry,
   failedBeforeAnyOutput,
+  isDelayedAutoRetryFailure,
   MAX_AUTO_RETRY_ATTEMPTS,
   retryLineage,
 } from "./FailedRunAutoRetryPolicy.ts";
 
-export { isTransientFailure, MAX_AUTO_RETRY_ATTEMPTS } from "./FailedRunAutoRetryPolicy.ts";
+export {
+  isDelayedAutoRetryFailure,
+  isTransientFailure,
+  MAX_AUTO_RETRY_ATTEMPTS,
+} from "./FailedRunAutoRetryPolicy.ts";
+
 const MESSAGE_PREFIX = "auto-retry";
 const ACTIVE_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
   "preparing",
@@ -119,10 +127,9 @@ export function autoRetryCommand(
 }
 
 /**
- * Settings → General → "Auto-retry failed threads": continues a run that ends failed on a
- * transient provider error right away, since the provider usually recovers on the next
- * request and a wait only gives the user time to race the retry by hand. Off by default;
- * flipping the switch takes effect on the next failure without a restart.
+ * Transient provider errors retry immediately: a wait only lets the user race the retry by hand.
+ * A usage-guidelines block waits five minutes, since a proxy switching nodes returns that text
+ * and recovers after the switch.
  */
 export const startFailedRunAutoRetry = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
@@ -159,7 +166,15 @@ export const startFailedRunAutoRetry = Effect.gen(function* () {
           })).messages.find(
             (message) => message.id === originMessageId && message.role === "user",
           ) ?? null);
-    return autoRetryCommand(projection, runId, originMessage);
+    const command = autoRetryCommand(projection, runId, originMessage);
+    if (command === null) return null;
+    const failed = projection.runs.find((candidate) => candidate.id === runId);
+    return {
+      command,
+      wait:
+        failed !== undefined &&
+        isDelayedAutoRetryFailure(latestRootProviderFailure(failed, projection.turnItems)),
+    };
   });
 
   // A failed run can be re-published (checkpoint, title); keep one retry per run.
@@ -167,7 +182,18 @@ export const startFailedRunAutoRetry = Effect.gen(function* () {
 
   const retry = Effect.fnUntraced(function* (threadId: ThreadId, run: OrchestrationV2Run) {
     if (!(yield* enabled)) return;
-    const command = yield* evaluate(threadId, run.id);
+    const decision = yield* evaluate(threadId, run.id);
+    if (decision === null) return;
+    const command = decision.wait
+      ? yield* Effect.sleep(Duration.millis(AUTO_RETRY_DELAY_MS)).pipe(
+          Effect.andThen(
+            Effect.gen(function* () {
+              if (!(yield* enabled)) return null;
+              return (yield* evaluate(threadId, run.id))?.command ?? null;
+            }),
+          ),
+        )
+      : decision.command;
     if (command === null) return;
     yield* threads.dispatch(command);
     yield* Effect.logInfo("auto-retry dispatched", {
