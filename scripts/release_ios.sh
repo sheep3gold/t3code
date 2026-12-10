@@ -13,10 +13,20 @@ if [[ -n "$last" ]] && git merge-base --is-ancestor "$last" HEAD 2>/dev/null \
   echo "SKIP: iOS inputs unchanged since ${last:0:10} (HEAD $(git rev-parse --short HEAD))"
   exit 0
 fi
+# ASC 只是慢的时候（2026-12-11 实测 22 分钟，平时 3–4 分钟）上次钩子已经报过失败、last-built-sha 没记。
+# 这个 checkout 只被钩子推进、git 只改写内容变了的文件：iOS 输入里没有比最新 ipa 更新的，
+# 它就是当前这棵树打出来的，先替它补确认，不重新烧 build 号；ASC 还是列不出来再照常重打。
+prev="$(ls -t t3code-*.ipa 2>/dev/null | head -n 1)"
+if [[ -n "$prev" ]] && [[ -z "$(find "${IOS_INPUTS[@]}" -newer "$prev" 2>/dev/null | head -n 1)" ]] \
+  && python3 scripts/asc-wait-build.py "$prev" 600; then
+  mkdir -p "$(dirname "$STATE")"
+  git rev-parse HEAD > "$STATE"
+  exit 0
+fi
 NAME="t3code-$(date +%Y%m%d-%H%M)"
 bash scripts/local-testflight.sh "$NAME" || exit $?
 # altool 的输出和退出码都不算证据：没打 UPLOAD SUCCEEDED 时 ASC 可能已经收到包，重传撞 -19232 也 exit 0。
-# 以 ASC 列出这个 build 为准；查不到就不记 last-built-sha，下次钩子照常重出，而不是把没传上的包当成已发。
+# 以 ASC 列出这个 build 为准；查不到就不记 last-built-sha，而不是把没传上的包当成已发。
 python3 scripts/asc-wait-build.py "$NAME.ipa" 600 || exit $?
 mkdir -p "$(dirname "$STATE")"
 git rev-parse HEAD > "$STATE"
