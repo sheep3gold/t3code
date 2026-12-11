@@ -1905,6 +1905,13 @@ const probeForInstance = (
   return null;
 };
 
+/** Whether a fork probe owns this instance, so its published snapshot is not the quota source. */
+export const hasUsageProbe = (
+  settings: ServerSettings,
+  instanceKey: string,
+  stateDir?: string,
+): boolean => probeForInstance(settings, instanceKey, stateDir) !== null;
+
 const cache = new Map<
   string,
   { atMs: number; limits: ServerProviderUsageLimits; transient: boolean }
