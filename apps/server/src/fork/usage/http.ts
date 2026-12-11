@@ -22,7 +22,7 @@ import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as UsageLimitSources from "../../usage/UsageLimitSources.ts";
 import * as UsageService from "../../usage/UsageService.ts";
-import { readInstanceUsageLimits } from "./usageQuotaProbe.ts";
+import { usageLimitsAreStale } from "./usageFreshness.ts";
 import {
   dayInZone,
   foldDailyUsage,
@@ -30,6 +30,7 @@ import {
   isDay,
   shiftDay,
 } from "./usageHistory.ts";
+import { hasUsageProbe, readInstanceUsageLimits } from "./usageQuotaProbe.ts";
 
 const PROVIDER_USAGE_SUMMARY_PATH = "/api/provider-usage-summary";
 
@@ -210,14 +211,31 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
         ],
         { concurrency: "unbounded" },
       );
+      // Drivers without a fork probe keep their quota windows in the snapshot
+      // they publish with provider status, and that snapshot only refreshes
+      // while a T3 client demands provider status. Hub pages have no such
+      // client, so ask the provider to probe its own usage before answering.
+      let currentProvider = provider;
+      if (
+        limits === undefined &&
+        settings !== null &&
+        (refresh ||
+          usageLimitsAreStale(provider.usageLimits, DateTime.toEpochMillis(yield* DateTime.now)))
+      ) {
+        yield* providerRegistry.refreshUsageLimits(provider.instanceId);
+        currentProvider =
+          (yield* providerRegistry.getProviders).find(
+            (candidate) => candidate.instanceId === provider.instanceId,
+          ) ?? provider;
+      }
       const usage = instancesSummary?.instances.find((entry) => entry.instanceId === instanceParam)
         ?.usage ?? { available: false };
       return HttpServerResponse.jsonUnsafe({
         provider: {
-          ...providerIdentity(provider),
+          ...providerIdentity(currentProvider),
           usage,
           usageLimits: limits ??
-            provider.usageLimits ?? {
+            currentProvider.usageLimits ?? {
               checkedAt: readAtNow,
               windows: [],
               unavailable: { reason: "unsupported" },
@@ -239,11 +257,31 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
           }).pipe(Effect.as(null)),
         ),
       );
+    // Same reason as the per-instance branch: a snapshot-backed provider only
+    // refreshes while a T3 client demands provider status, which hub pages
+    // never do. Refresh the stale ones here before reading the windows.
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const staleSnapshotProviders =
+      settings === null
+        ? []
+        : providers.filter(
+            (provider) =>
+              !hasUsageProbe(settings, provider.instanceId, stateDir) &&
+              (refresh || usageLimitsAreStale(provider.usageLimits, nowMs)),
+          );
+    const currentProviders =
+      staleSnapshotProviders.length === 0
+        ? providers
+        : yield* Effect.forEach(
+            staleSnapshotProviders,
+            (provider) => providerRegistry.refreshUsageLimits(provider.instanceId),
+            { concurrency: 1, discard: true },
+          ).pipe(Effect.andThen(providerRegistry.getProviders));
     const usageByInstance = new Map(
       (instancesSummary?.instances ?? []).map((instance) => [instance.instanceId, instance.usage]),
     );
     const instanceLimits = yield* Effect.forEach(
-      providers,
+      currentProviders,
       (provider) =>
         settings === null
           ? Effect.succeed([provider.instanceId, undefined] as const)
@@ -258,13 +296,13 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
     );
     const limitsById = new Map(instanceLimits);
 
-    const presentUsages = providers.flatMap(
+    const presentUsages = currentProviders.flatMap(
       (provider) => usageByInstance.get(provider.instanceId) ?? [],
     );
 
     return HttpServerResponse.jsonUnsafe({
       providers: [
-        ...providers.map((provider) => ({
+        ...currentProviders.map((provider) => ({
           id: provider.instanceId,
           driver: provider.driver,
           displayName: provider.displayName ?? provider.driver,
