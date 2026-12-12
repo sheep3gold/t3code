@@ -325,7 +325,14 @@ describe.runIf(legacyProvider in legacyInstances)("fork ACP providers V2 live or
           finalProjection.providerTurns.map((turn) => turn.status),
           ["completed", "completed"],
         );
-      }).pipe(Effect.provide(Layer.merge(layerLive, NodeServices.layer)), Effect.scoped),
+      }).pipe(
+        Effect.provide(
+          Layer.merge(layerLive, NodeServices.layer).pipe(
+            Layer.provideMerge(FetchHttpClient.layer),
+          ),
+        ),
+        Effect.scoped,
+      ),
     480_000,
   );
 });

@@ -47,16 +47,19 @@ export const PROVIDER_PRESENTATION = {
     driverKind: ProviderDriverKind.make("pi"),
   },
   kimi: {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- vendor product name used as the chart label
     label: "Kimi CLI",
     color: "#6b7fd7",
     driverKind: ProviderDriverKind.make("acpRegistry"),
   },
   minimax: {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- vendor product name used as the chart label
     label: "MiniMax Code",
     color: "#e0566b",
     driverKind: ProviderDriverKind.make("acpRegistry"),
   },
   kiro: {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- vendor product name used as the chart label
     label: "Kiro CLI",
     color: "#7c5cbf",
     driverKind: ProviderDriverKind.make("acpRegistry"),

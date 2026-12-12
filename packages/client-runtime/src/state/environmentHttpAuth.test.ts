@@ -126,7 +126,7 @@ const THREAD_HISTORY = {
 } satisfies OrchestrationV2ThreadHistoryPage;
 const TRANSLATION = {
   translations: ["你好"],
-} satisfies Schema.Schema.Type<typeof EnvironmentTranslateResult>;
+} satisfies typeof EnvironmentTranslateResult.Type;
 
 function credentialRejectedResponse(reason = "invalid_credential") {
   return Response.json(

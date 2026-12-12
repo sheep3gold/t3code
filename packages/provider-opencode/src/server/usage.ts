@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Uses nanosecond stat timestamps (mtimeNs/ctimeNs) for reliable snapshot caching.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses nanosecond stat timestamps (mtimeNs/ctimeNs) for reliable snapshot caching.
 import * as NodeFSP from "node:fs/promises";
 import type { ProviderInstanceId } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";

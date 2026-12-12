@@ -297,9 +297,7 @@ const make = Effect.gen(function* () {
               awaitRefresh,
             ).pipe(
               Effect.map((source) =>
-                source === null
-                  ? null
-                  : { ...source, instanceIds: keyInstances.get(apiKey) ?? [] },
+                source === null ? null : { ...source, instanceIds: keyInstances.get(apiKey) ?? [] },
               ),
             ),
           { concurrency: 2 },

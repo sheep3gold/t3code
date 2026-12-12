@@ -25,6 +25,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 
+import { ComposerSurface } from "../../components/ComposerSurface";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -280,7 +281,12 @@ export const CompactVoiceWaveform = memo(function CompactVoiceWaveform(props: {
 
 export const VoiceWaveform = memo(function VoiceWaveform(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
+  readonly height?: number;
 }) {
+  const height = Math.max(
+    WAVEFORM_MIN_BAR_HEIGHT,
+    Math.min(WAVEFORM_BAR_HEIGHT, props.height ?? WAVEFORM_BAR_HEIGHT),
+  );
   const [barCount, setBarCount] = useState(0);
   const handleLayout = (event: LayoutChangeEvent) => {
     setBarCount(
@@ -299,19 +305,46 @@ export const VoiceWaveform = memo(function VoiceWaveform(props: {
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       className="min-w-0 flex-1 flex-row items-center justify-between overflow-hidden"
-      style={{ height: WAVEFORM_BAR_HEIGHT }}
+      style={{ height }}
       onLayout={handleLayout}
     >
       {Array.from({ length: barCount }, (_, index) => (
         <WaveformBar
           key={index}
           audioLevels={props.audioLevels}
+          height={height}
           sampleIndex={VOICE_WAVEFORM_SAMPLE_COUNT - barCount + index}
         />
       ))}
     </View>
   );
 });
+
+const LEVEL_PILL_WIDTH = 160;
+const LEVEL_PILL_BAR_HEIGHT = 20;
+
+/** The level for a draft that already had text when dictation began, floated above the composer. */
+export function ComposerDictationLevelPill(props: {
+  readonly audioLevels: SharedValue<ReadonlyArray<number>>;
+}) {
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      pointerEvents="none"
+      className="items-center"
+    >
+      <ComposerSurface
+        animateLayout={false}
+        style={{ borderRadius: 18, borderCurve: "circular", paddingHorizontal: 12 }}
+      >
+        <View className="h-9 flex-row items-center" style={{ width: LEVEL_PILL_WIDTH }}>
+          <VoiceWaveform audioLevels={props.audioLevels} height={LEVEL_PILL_BAR_HEIGHT} />
+        </View>
+      </ComposerSurface>
+    </View>
+  );
+}
 
 /** Use system tabular figures; DM Sans lacks them and would jitter. */
 export function DictationElapsedTime(props: {
@@ -537,6 +570,65 @@ export function ComposerDictationPrimaryAction({
       {...props}
       accessibilityHint={gt`Hold to talk, release to transcribe. Double-tap to toggle dictation.`}
     />
+  );
+}
+
+/**
+ * Single-slot dictation button: mic when idle or errored, stop while recording,
+ * and a non-tappable spinner while preparing or finishing.
+ */
+export function ComposerDictationButton(props: {
+  readonly size?: "regular" | "large";
+  readonly state: VoiceInputState;
+  readonly statusLabel: string | null;
+  readonly isAvailable: boolean;
+  readonly disabled?: boolean;
+  readonly onStart: () => void;
+  readonly onStop: () => void;
+  readonly onCancel: () => void;
+  /** When set, holding the mic records and releasing transcribes. */
+  readonly holdGesture?: GestureType;
+  readonly accessibilityHint?: string;
+}) {
+  const gt = useGT();
+  if (!props.isAvailable) return null;
+
+  const phase = props.state.phase;
+  const openSettings = phase === "error" && props.state.errorAction === "settings";
+  const busy = phase === "preparing" || phase === "transcribing" || phase === "post-processing";
+  const recording = phase === "recording";
+
+  const button = (
+    <VoiceActionButton
+      size={props.size}
+      accessibilityLabel={
+        busy
+          ? (props.statusLabel ?? gt`Preparing voice input`)
+          : recording
+            ? gt`Stop voice input`
+            : openSettings
+              ? gt`Open microphone settings`
+              : gt`Start dictation`
+      }
+      disabled={busy || (!recording && props.disabled)}
+      icon={recording ? "stop.fill" : "mic"}
+      loading={busy}
+      onPress={
+        recording
+          ? props.onStop
+          : openSettings
+            ? () => {
+                props.onCancel();
+                void Linking.openSettings();
+              }
+            : props.onStart
+      }
+    />
+  );
+  return props.holdGesture ? (
+    <GestureDetector gesture={props.holdGesture}>{button}</GestureDetector>
+  ) : (
+    button
   );
 }
 
