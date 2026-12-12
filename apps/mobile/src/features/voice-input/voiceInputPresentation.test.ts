@@ -7,10 +7,9 @@ describe("resolveVoiceComposerPresentation", () => {
     expect(
       resolveVoiceComposerPresentation(
         { phase: "recording", error: null, errorAction: null },
-        3,
         m,
         true,
       ),
-    ).toMatchObject({ trailingAction: "mic", statusLabel: null });
+    ).toMatchObject({ statusLabel: null });
   });
 });
