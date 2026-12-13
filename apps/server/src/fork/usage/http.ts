@@ -30,6 +30,14 @@ import {
   isDay,
   shiftDay,
 } from "./usageHistory.ts";
+import {
+  GEMMA_USAGE_PROVIDER_ID,
+  LOCAL_GEMMA_INSTANCE_ID,
+  gemmaHistorySlice,
+  gemmaUsageIdentity,
+  isLocalGemmaProvider,
+  readGemmaUsage,
+} from "./gemmaUsage.ts";
 import { hasUsageProbe, readInstanceUsageLimits } from "./usageQuotaProbe.ts";
 
 const PROVIDER_USAGE_SUMMARY_PATH = "/api/provider-usage-summary";
@@ -42,6 +50,9 @@ const PROVIDER_USAGE_SUMMARY_DAYS = 7;
 
 /** Days bucket into this zone so a turn lands on the day the user experienced. */
 const PROVIDER_USAGE_HISTORY_TIME_ZONE = "Asia/Shanghai";
+
+/** The log read already degrades to null, so this only has to carry the value. */
+const readGemma = Effect.promise(() => readGemmaUsage());
 
 const layerProviderUsageSummaryRoute = HttpRouter.add(
   "GET",
@@ -161,15 +172,21 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
         );
       const daily = foldDailyUsage(scanned?.buckets ?? [], sinceDay, untilDay);
       const byProvider = foldDailyUsageByProvider(scanned?.buckets ?? [], sinceDay, untilDay);
+      const gemma = yield* readGemma;
       return HttpServerResponse.jsonUnsafe({
         timeZone: PROVIDER_USAGE_HISTORY_TIME_ZONE,
         sinceDay,
         untilDay,
         days: daily,
-        byProvider: byProvider.map((row) => ({
-          day: row.day,
-          byProvider: Object.fromEntries(row.byProvider),
-        })),
+        byProvider: byProvider.map((row) => {
+          const slices = Object.fromEntries(row.byProvider);
+          const gemmaSlice = gemmaHistorySlice(gemma, row.day);
+          if (gemmaSlice !== undefined) {
+            slices[LOCAL_GEMMA_INSTANCE_ID] = gemmaSlice;
+            slices[GEMMA_USAGE_PROVIDER_ID] = gemmaSlice;
+          }
+          return { day: row.day, byProvider: slices };
+        }),
         available: scanned !== null,
         readAt: scanned?.readAt ?? DateTime.formatIso(yield* DateTime.now),
       });
@@ -178,6 +195,22 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
     const readAtNow = DateTime.formatIso(yield* DateTime.now);
 
     if (instanceParam !== null) {
+      if (instanceParam === GEMMA_USAGE_PROVIDER_ID) {
+        const gemma = yield* readGemma;
+        return HttpServerResponse.jsonUnsafe({
+          provider: gemma?.provider ?? {
+            ...gemmaUsageIdentity,
+            state: "warning",
+            usage: { available: false },
+            usageLimits: {
+              checkedAt: readAtNow,
+              windows: [],
+              unavailable: { reason: "probeFailed" },
+            },
+          },
+          readAt: readAtNow,
+        });
+      }
       const provider = providers.find((candidate) => candidate.instanceId === instanceParam);
       const account = accountEntries.find((entry) => entry.id === instanceParam);
       if (provider === undefined && account === undefined) {
@@ -228,13 +261,21 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
             (candidate) => candidate.instanceId === provider.instanceId,
           ) ?? provider;
       }
-      const usage = instancesSummary?.instances.find((entry) => entry.instanceId === instanceParam)
-        ?.usage ?? { available: false };
+      const transcriptUsage = instancesSummary?.instances.find(
+        (entry) => entry.instanceId === instanceParam,
+      )?.usage ?? { available: false };
+      const gemma = isLocalGemmaProvider(
+        currentProvider.instanceId,
+        currentProvider.displayName ?? undefined,
+      )
+        ? yield* readGemma
+        : null;
       return HttpServerResponse.jsonUnsafe({
         provider: {
           ...providerIdentity(currentProvider),
-          usage,
-          usageLimits: limits ??
+          usage: gemma?.provider.usage ?? transcriptUsage,
+          usageLimits: gemma?.provider.usageLimits ??
+            limits ??
             currentProvider.usageLimits ?? {
               checkedAt: readAtNow,
               windows: [],
@@ -296,26 +337,42 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
     );
     const limitsById = new Map(instanceLimits);
 
-    const presentUsages = currentProviders.flatMap(
-      (provider) => usageByInstance.get(provider.instanceId) ?? [],
+    const gemma = yield* readGemma;
+    const listed = currentProviders.map((provider) => {
+      const local =
+        gemma !== null &&
+        isLocalGemmaProvider(provider.instanceId, provider.displayName ?? undefined);
+      return {
+        id: provider.instanceId,
+        driver: provider.driver,
+        displayName: provider.displayName ?? provider.driver,
+        modelCount: provider.models.length,
+        state: provider.status,
+        usage:
+          local && gemma
+            ? gemma.provider.usage
+            : (usageByInstance.get(provider.instanceId) ?? { available: false }),
+        usageLimits:
+          local && gemma
+            ? gemma.provider.usageLimits
+            : (limitsById.get(provider.instanceId) ??
+              provider.usageLimits ?? {
+                checkedAt: readAtNow,
+                windows: [],
+                unavailable: { reason: "unsupported" },
+              }),
+      };
+    });
+    const sawGemma = listed.some((provider) =>
+      isLocalGemmaProvider(provider.id, provider.displayName),
+    );
+    const presentUsages = listed.flatMap((provider) =>
+      provider.usage && "totalTokens" in provider.usage ? [provider.usage] : [],
     );
 
     return HttpServerResponse.jsonUnsafe({
       providers: [
-        ...currentProviders.map((provider) => ({
-          id: provider.instanceId,
-          driver: provider.driver,
-          displayName: provider.displayName ?? provider.driver,
-          modelCount: provider.models.length,
-          state: provider.status,
-          usage: usageByInstance.get(provider.instanceId) ?? { available: false },
-          usageLimits: limitsById.get(provider.instanceId) ??
-            provider.usageLimits ?? {
-              checkedAt: readAtNow,
-              windows: [],
-              unavailable: { reason: "unsupported" },
-            },
-        })),
+        ...listed,
         ...accountEntries.map((entry) => ({
           id: entry.id,
           driver: entry.driver,
@@ -325,6 +382,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
           usage: { available: false },
           usageLimits: entry.usageLimits,
         })),
+        ...(sawGemma || gemma === null ? [] : [gemma.provider]),
       ],
       totals: {
         totalTokens: presentUsages.reduce((sum, usage) => sum + usage.totalTokens, 0),
