@@ -6,20 +6,28 @@ import type {
   OrchestrationV2UserMessageInputIntent,
 } from "@t3tools/contracts";
 
+/**
+ * Fills a provider turn update with the fields an earlier snapshot of the same turn already
+ * knows. Context usage carries across updates that omit it; served model does too, so a routing
+ * endpoint's pick survives the running updates and terminal frames that do not repeat it.
+ */
 export function withPreviousProviderTurnUsage(
   turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
   next: OrchestrationV2ProviderTurn,
 ): OrchestrationV2ProviderTurn {
-  if (next.tokenUsage !== undefined) return next;
+  const current = turns.find((turn) => turn.id === next.id);
   // OpenCode's final step report omits the context size if the session compacted after that step.
-  if (
+  const keepContextSize =
     next.nativeTurnRef?.driver === "opencode" &&
     next.completedAt !== null &&
-    next.turnTokenUsage !== undefined
-  )
-    return next;
-  const tokenUsage = turns.find((turn) => turn.id === next.id)?.tokenUsage;
-  return tokenUsage === undefined ? next : { ...next, tokenUsage };
+    next.turnTokenUsage !== undefined;
+  const tokenUsage = keepContextSize ? next.tokenUsage : (next.tokenUsage ?? current?.tokenUsage);
+  const servedModel = next.servedModel ?? current?.servedModel;
+  return {
+    ...next,
+    ...(tokenUsage === undefined ? {} : { tokenUsage }),
+    ...(servedModel === undefined ? {} : { servedModel }),
+  };
 }
 
 type TimelineRun = Pick<OrchestrationV2Run, "id" | "status"> &
