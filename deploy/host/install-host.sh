@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 把 deploy/host/ 下的主机级配置装到 124 上。可重复执行，内容没变就什么都不写。
 #
-#   install-host.sh launcher   只保证 t3 拦截层在位（t3code-portwatch 每 10 秒调一次）
+#   install-host.sh launcher   保证 t3 拦截层在位、PATH 上的 t3 不悬空（t3code-portwatch 每 10 秒调一次）
 #   install-host.sh all        另装 systemd 用户单元（t3code-deploy 每次发布调一次）
 #
 # 业务配置在 etcd 的 t3code/ 前缀，由 render-etcd-env.py 在服务启动前渲染；
@@ -30,11 +30,22 @@ install_file() {
   echo "install-host: updated $dest"
 }
 
+# PATH 上的 t3 是指向某个版本目录的软链。版本目录被清掉（清盘脚本、上游的版本清理）
+# 而软链没人跟着改时，命令就悬空，shell 出去调 t3 的脚本一起失败。悬空时改指最新
+# 版本；能用的软链，以及不是软链的文件（包装脚本、官方安装器写的启动脚本），都不动。
+repoint_path_launcher() {
+  local link=$USER_BIN_DIR/t3
+  [ -n "$1" ] && [ -L "$link" ] && [ ! -x "$link" ] || return 0
+  ln -sfn "${1}t3" "$link" &&
+    echo "install-host: re-pointed $link to ${1}t3" ||
+    echo "install-host: could not re-point $link to ${1}t3" >&2
+}
+
 # 桌面端每个版本目录里的 t3 都要换成拦截层。`t3 update` 或桌面端升级会
 # 整目录替换，届时 t3 又是官方二进制，先改名为 t3-official 再装拦截层。
 install_launcher() {
-  local dir
-  for dir in "$RUNTIME_ROOT"/*/; do
+  local dir newest=
+  while IFS= read -r dir; do
     [ -x "$dir/t3" ] || continue
     if ! is_interceptor "$dir/t3"; then
       mv -f "$dir/t3" "$dir/t3-official"
@@ -42,7 +53,9 @@ install_launcher() {
     fi
     [ -x "$dir/t3-official" ] || continue
     install_file "$HOST_DIR/t3-launcher.sh" "$dir/t3" 0755 || true
-  done
+    if [ -x "$dir/t3" ]; then newest=$dir; fi
+  done < <(printf '%s\n' "$RUNTIME_ROOT"/*/ | sort -V)
+  repoint_path_launcher "$newest"
 }
 
 install_units() {

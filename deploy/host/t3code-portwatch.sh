@@ -9,7 +9,9 @@
 # The `t3` interceptor (deploy/host/t3-launcher.sh) turns those
 # launches into a TCP forward to 3773; this timer is the safety net for when
 # the unit is down or a stray server slipped in anyway. It also re-installs
-# that interceptor when `t3 update` or a desktop upgrade replaces it.
+# that interceptor when `t3 update` or a desktop upgrade replaces it, and
+# points the `t3` on PATH at the newest version once the one it links to
+# is removed.
 #
 # Managed in the repo at deploy/host/; installed by t3code-deploy.
 set -Eeuo pipefail
