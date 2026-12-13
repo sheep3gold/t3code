@@ -1,4 +1,10 @@
-import { NodeId, RunId } from "@t3tools/contracts";
+import {
+  NodeId,
+  type OrchestrationV2ProviderTurn,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+} from "@t3tools/contracts";
 import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -6,6 +12,7 @@ import {
   createOrchestrationV2TurnItemVisibility,
   isOrchestrationV2TurnItemVisible,
   looksLikeInterimNarration,
+  withPreviousProviderTurnUsage,
 } from "./orchestrationV2Timeline.ts";
 
 const runId = RunId.make("run:timeline-visibility");
@@ -183,6 +190,50 @@ describe.each([
         }),
       ).toBe(row.visible);
     }
+  });
+});
+
+describe("withPreviousProviderTurnUsage", () => {
+  const started = DateTime.makeUnsafe("2026-12-14T00:00:00.000Z");
+  const running = {
+    id: ProviderTurnId.make("provider-turn-served"),
+    providerThreadId: ProviderThreadId.make("provider-thread-served"),
+    nodeId: NodeId.make("node-served"),
+    runAttemptId: null,
+    nativeTurnRef: null,
+    ordinal: 1,
+    status: "running",
+    startedAt: started,
+    completedAt: null,
+    servedModel: "minimax/MiniMax-M3.1-Flash",
+  } satisfies OrchestrationV2ProviderTurn;
+
+  it("keeps the served model when a later update omits it", () => {
+    const merged = withPreviousProviderTurnUsage([running], {
+      ...running,
+      servedModel: undefined,
+      tokenUsage: { usedTokens: 10, updatedAt: "2026-12-14T00:00:00.000Z" },
+    });
+    expect(merged.servedModel).toBe("minimax/MiniMax-M3.1-Flash");
+  });
+
+  it("keeps the served model on a terminal update that omits usage", () => {
+    const merged = withPreviousProviderTurnUsage([running], {
+      ...running,
+      status: "completed",
+      completedAt: started,
+      servedModel: undefined,
+    });
+    expect(merged.servedModel).toBe("minimax/MiniMax-M3.1-Flash");
+    expect(merged.status).toBe("completed");
+  });
+
+  it("lets a reroute replace the served model", () => {
+    const merged = withPreviousProviderTurnUsage([running], {
+      ...running,
+      servedModel: "glm/glm-5.3",
+    });
+    expect(merged.servedModel).toBe("glm/glm-5.3");
   });
 });
 
