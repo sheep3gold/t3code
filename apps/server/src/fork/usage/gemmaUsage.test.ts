@@ -5,7 +5,13 @@ import { foldGemmaUsage, gemmaHistorySlice, parseGemmaHit } from "./gemmaUsage.t
 describe("gemmaUsage", () => {
   it("parses a log hit and drops a row without a day", () => {
     assert.deepEqual(
-      parseGemmaHit({ day: "2026-12-13", model: "gemma-4-26b-a4b-it", prompt: "100", cached: 40, completion: "10" }),
+      parseGemmaHit({
+        day: "2026-12-13",
+        model: "gemma-4-26b-a4b-it",
+        prompt: "100",
+        cached: 40,
+        completion: "10",
+      }),
       { day: "2026-12-13", model: "gemma-4-26b-a4b-it", prompt: 100, cached: 40, completion: 10 },
     );
     assert.equal(parseGemmaHit({ model: "gemma", prompt: 1 }), null);

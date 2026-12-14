@@ -1,11 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off -- plain async module the route wraps in Effect.tryPromise; it reads a bootstrap env file and stamps the snapshot with an explicit epoch.
 /**
- * Local Gemma token usage for the quota page.
- *
- * The model server reports each request to OpenObserve (`service=llm-service`,
- * `event=llm_request`) instead of a provider transcript. This folds those
- * rows into the same provider card the quota page already renders.
- * Cached tokens are a subset of input, so the card total is input plus output.
+ * Local Gemma token usage for the quota page, folded from OpenObserve rows
+ * (`service=llm-service`, `event=llm_request`). Cached tokens are a subset of
+ * input, so the card total is input plus output.
  * @module fork/usage/gemmaUsage
  */
 import * as NodeOS from "node:os";
@@ -113,7 +110,8 @@ const emptyWindow = (): GemmaTokenWindow => ({ prompt: 0, cached: 0, completion:
 export function parseGemmaHit(hit: Readonly<Record<string, unknown>>): GemmaUsageRow | null {
   const day = typeof hit.day === "string" ? hit.day.slice(0, 10) : "";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
-  const model = typeof hit.model === "string" && hit.model.trim() !== "" ? hit.model.trim() : "gemma";
+  const model =
+    typeof hit.model === "string" && hit.model.trim() !== "" ? hit.model.trim() : "gemma";
   return {
     day,
     model,
@@ -274,7 +272,9 @@ async function readO2Config(fetchImpl: typeof fetch): Promise<O2Config | null> {
     signal: AbortSignal.timeout(8_000),
   });
   if (!response.ok) throw new Error(`etcd responded ${response.status}`);
-  const payload = (await response.json()) as { kvs?: ReadonlyArray<{ key?: string; value?: string }> };
+  const payload = (await response.json()) as {
+    kvs?: ReadonlyArray<{ key?: string; value?: string }>;
+  };
   const leaves: Record<string, string> = {};
   for (const item of payload.kvs ?? []) {
     if (!item.key || !item.value) continue;
@@ -286,7 +286,12 @@ async function readO2Config(fetchImpl: typeof fetch): Promise<O2Config | null> {
   const account = leaves.user;
   const secret = leaves.password;
   if (!baseUrl || !account || !secret) return null;
-  return { baseUrl: baseUrl.replace(/\/+$/, ""), org: leaves.org || "default", user: account, password: secret };
+  return {
+    baseUrl: baseUrl.replace(/\/+$/, ""),
+    org: leaves.org || "default",
+    user: account,
+    password: secret,
+  };
 }
 
 const GEMMA_SQL = [
@@ -301,7 +306,11 @@ const GEMMA_SQL = [
   "order by day",
 ].join(" ");
 
-async function queryRows(config: O2Config, fetchImpl: typeof fetch, nowMs: number): Promise<GemmaUsageRow[]> {
+async function queryRows(
+  config: O2Config,
+  fetchImpl: typeof fetch,
+  nowMs: number,
+): Promise<GemmaUsageRow[]> {
   const response = await fetchImpl(`${config.baseUrl}/api/${config.org}/_search`, {
     method: "POST",
     headers: {
@@ -333,7 +342,10 @@ export async function readGemmaUsage(
   fetchImpl: typeof fetch = fetch,
   nowMs: number = Date.now(),
 ): Promise<GemmaUsageSnapshot | null> {
-  if (cached !== undefined && nowMs - cached.at < (cached.value === null ? CACHE_MISS_MS : CACHE_OK_MS)) {
+  if (
+    cached !== undefined &&
+    nowMs - cached.at < (cached.value === null ? CACHE_MISS_MS : CACHE_OK_MS)
+  ) {
     return cached.value;
   }
   try {

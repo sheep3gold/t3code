@@ -264,10 +264,12 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
       const transcriptUsage = instancesSummary?.instances.find(
         (entry) => entry.instanceId === instanceParam,
       )?.usage ?? { available: false };
-      const gemma =
-        isLocalGemmaProvider(currentProvider.instanceId, currentProvider.displayName ?? undefined)
-          ? yield* readGemma
-          : null;
+      const gemma = isLocalGemmaProvider(
+        currentProvider.instanceId,
+        currentProvider.displayName ?? undefined,
+      )
+        ? yield* readGemma
+        : null;
       return HttpServerResponse.jsonUnsafe({
         provider: {
           ...providerIdentity(currentProvider),
@@ -354,11 +356,11 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
           local && gemma
             ? gemma.provider.usageLimits
             : (limitsById.get(provider.instanceId) ??
-            provider.usageLimits ?? {
-              checkedAt: readAtNow,
-              windows: [],
-              unavailable: { reason: "unsupported" },
-            }),
+              provider.usageLimits ?? {
+                checkedAt: readAtNow,
+                windows: [],
+                unavailable: { reason: "unsupported" },
+              }),
       };
     });
     const sawGemma = listed.some((provider) =>

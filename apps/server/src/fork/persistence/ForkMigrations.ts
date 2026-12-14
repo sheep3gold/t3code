@@ -30,6 +30,8 @@ export const forkMigrationEntries = [
   [8, "ThreadScheduleCron", ThreadScheduleCron],
 ] as const;
 
+export const FORK_MIGRATION_HEAD = Math.max(...forkMigrationEntries.map(([id]) => id));
+
 /**
  * Before upstream adopted V2 the fork recorded its own migrations at ids
  * 54-64 of `effect_sql_migrations`, where upstream now keeps V2. Upstream
