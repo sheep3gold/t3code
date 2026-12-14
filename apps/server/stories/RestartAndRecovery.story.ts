@@ -84,8 +84,9 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
+  // Fork: nothing drains a hold written by recovery, so a continuing thread keeps its queue.
   it.effect(
-    "continues a cut run ahead of queued follow-ups, leaving queued follow-ups held",
+    "continues a cut run ahead of queued follow-ups, then runs them without a resume",
     () => {
       const t1 = Thread.ref("restart-queued");
       return autoContinueStory(
@@ -93,16 +94,18 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
         Story.when(Thread.queue(t1, "queued follow-up")),
         Story.runs(t1, ["running", "queued"]),
 
-        // Restart cancels run 1 and runs continuation FIRST while keeping the queued follow-up held.
+        // Restart cancels run 1 and runs the continuation (the newest run) first. The
+        // boot drain must not start the follow-up beside it, and the follow-up is not parked.
         Story.reconcile("startup"),
+        Story.resumeQueuedRuns(),
         Story.turnStarts(t1),
-        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["cancelled", "queued", "running"]),
 
-        Story.projection(t1, (p) => {
-          const queued = p.runs.find((r) => r.status === "queued");
-          assert.isDefined(queued);
-          assert.isTrue(queued.queueHeld);
-        }),
+        // The follow-up starts on its own once the continuation settles.
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, /queued follow-up/),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["cancelled", "completed", "completed"]),
       );
     },
   );
