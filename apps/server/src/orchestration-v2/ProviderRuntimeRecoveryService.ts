@@ -594,6 +594,9 @@ export const make = Effect.gen(function* () {
         // nothing would ever drain a hold written here. A user Stop records its
         // hold on the queued run itself and survives this pass.
         if (run.queueHeld === true && retryableRuns.length === 0) continue;
+        // A continuing thread's already-queued runs need no rewrite; only a requeued
+        // never-started run changes the queue, and it must not be parked.
+        if (continueAfterRestart && retryableRuns.length === 0) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -604,7 +607,7 @@ export const make = Effect.gen(function* () {
           payload: {
             ...run,
             status: "queued",
-            queueHeld: true,
+            ...(continueAfterRestart ? {} : { queueHeld: true }),
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
