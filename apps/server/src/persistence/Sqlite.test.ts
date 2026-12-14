@@ -16,6 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
+import { runForkMigrations } from "../fork/persistence/ForkMigrations.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
@@ -99,6 +100,8 @@ const migrateTo = (toMigrationInclusive?: number) =>
     yield* runMigrations({ toMigrationInclusive }).pipe(
       Effect.provide(NodeSqliteClient.layer({ filename: dbPath })),
     );
+    // A home this build treats as current also holds the fork's own tables.
+    yield* runForkMigrations().pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
   });
 
 const latestRecordedMigrationId = Effect.gen(function* () {
