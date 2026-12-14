@@ -11,6 +11,7 @@ export function resolveVoiceComposerPresentation(
   state: VoiceInputState,
   resolve: MessageResolver = m,
   heldByGesture = false,
+  rawAudio = false,
 ): VoiceComposerPresentation {
   // While a finger holds the mic, the toolbar must keep the mic (and its
   // gesture detector) mounted; the hold overlay shows progress instead.
@@ -34,7 +35,9 @@ export function resolveVoiceComposerPresentation(
     case "transcribing":
     case "post-processing":
       return {
-        statusLabel: resolve(msg({ context: "voice input status" })`Transcribing`),
+        statusLabel: rawAudio
+          ? resolve(msg("Saving…"))
+          : resolve(msg({ context: "voice input status" })`Transcribing`),
       };
   }
 }
