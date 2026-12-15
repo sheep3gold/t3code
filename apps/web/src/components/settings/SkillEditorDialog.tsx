@@ -8,7 +8,7 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { getDefaultProviderInstanceModel } from "../../providerInstances";
 import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
 import { useProjects } from "../../state/entities";
-import { m } from "../../i18n/messages";
+import { mSource as m } from "gt-react";
 import { newMessageId, newThreadId } from "../../lib/utils";
 import { toastManager } from "../ui/toast";
 import { Button } from "../ui/button";

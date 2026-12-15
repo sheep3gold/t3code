@@ -525,7 +525,7 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 16_000,
         alreadyDeliveredItemIds: new Set<string>(),
-        inject: (value: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
+        inject: (value: ProviderAdapter.ProviderAdapterHistoricalContext) =>
           Effect.sync(() => {
             history.push(...historyResponseItems(value.messages, value.context));
             return true;
@@ -698,7 +698,7 @@ describe("handoff delivery", () => {
 
   it.effect("hands over a recovery pointer when even the coverage marker cannot fit", () =>
     Effect.gen(function* () {
-      let injected: ProviderAdapter.ProviderAdapterV2HistoricalContext | undefined;
+      let injected: ProviderAdapter.ProviderAdapterHistoricalContext | undefined;
       const result = yield* deliverContextHandoffs({
         handoffs: [handoff],
         providerThread,

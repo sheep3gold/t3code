@@ -26,10 +26,13 @@ import {
 import { useState, type FormEvent } from "react";
 
 import { isElectron } from "../../env";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource as m } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { useEnvironments } from "../../state/environments";
-import { useProjects, useThreadShells } from "../../state/entities";
+import { useProjects } from "../../state/entities";
+import { useAtomValue } from "@effect/atom-react";
+import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkflows, workflowEnvironment } from "../../state/workflows";
 import {
@@ -890,7 +893,7 @@ function ProjectWorkflows({
 export function WorkflowManagementPage() {
   const gt = useGT();
   const projects = useProjects();
-  const allThreads = useThreadShells();
+  const allThreads = useAtomValue(environmentThreadShells.threadShellsAtom);
   const [requestedProjectKey, setRequestedProjectKey] = useState<string | null>(null);
   const selectedProject =
     projects.find((project) => environmentProjectKey(project) === requestedProjectKey) ??

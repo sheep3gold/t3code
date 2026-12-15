@@ -7,7 +7,7 @@ import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
-import { m } from "../i18n/messages";
+import { mSource as m } from "gt-react";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
 export const scheduleEnvironment = createEnvironmentScheduleAtoms(connectionAtomRuntime);

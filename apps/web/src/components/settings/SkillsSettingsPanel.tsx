@@ -12,7 +12,7 @@ import { useState } from "react";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { collectSkillRows, filterSkillRows, type SkillRow } from "../../skillsFilter";
-import { m } from "../../i18n/messages";
+import { mSource as m } from "gt-react";
 import { toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";

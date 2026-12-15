@@ -26,7 +26,7 @@ import {
 import { useState } from "react";
 
 import { isElectron } from "../../env";
-import { m } from "../../i18n/messages";
+import { mSource as m } from "gt-react";
 import { cn } from "../../lib/utils";
 import { useEnvironments } from "../../state/environments";
 import { useProjects } from "../../state/entities";

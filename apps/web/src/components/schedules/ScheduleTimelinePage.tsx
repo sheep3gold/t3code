@@ -24,9 +24,12 @@ import {
 import { useState, type FormEvent } from "react";
 
 import { isElectron } from "../../env";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource as m } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 import { useEnvironments } from "../../state/environments";
-import { useProjects, useThreadShells } from "../../state/entities";
+import { useProjects } from "../../state/entities";
+import { useAtomValue } from "@effect/atom-react";
+import { environmentThreadShells } from "../../state/threads";
 import { scheduleEnvironment, useSchedules } from "../../state/schedules";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cn } from "../../lib/utils";
@@ -801,7 +804,7 @@ function ScheduleTimeline({
 export function ScheduleTimelinePage() {
   const gt = useGT();
   const projects = useProjects();
-  const allThreads = useThreadShells();
+  const allThreads = useAtomValue(environmentThreadShells.threadShellsAtom);
   const [requestedProjectKey, setRequestedProjectKey] = useState<string | null>(null);
   const selectedProject =
     projects.find((project) => environmentProjectKey(project) === requestedProjectKey) ??

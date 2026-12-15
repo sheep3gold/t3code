@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { m } from "../../i18n/messages";
+import { mSource as m } from "gt-react-native";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
 
 describe("resolveVoiceComposerPresentation", () => {

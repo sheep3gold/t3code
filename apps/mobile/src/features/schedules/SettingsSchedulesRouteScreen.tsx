@@ -13,7 +13,8 @@ import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, View } from "re
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource as m } from "gt-react-native";
+import type { MessageResolver } from "../../i18n/messages";
 import { useThreadShells } from "../../state/entities";
 import { scheduleEnvironment, useSchedules } from "../../state/schedules";
 import { useAtomCommand } from "../../state/use-atom-command";
