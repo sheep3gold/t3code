@@ -336,6 +336,71 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("keeps the served model when a progress update carries token usage only", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("served-model-progress-thread");
+    const providerThreadId = ProviderThreadId.make("served-model-progress-provider-thread");
+    const providerTurnId = ProviderTurnId.make("served-model-progress-turn");
+    yield* sink.write({
+      events: [threadCreatedEvent("served-model-thread", makeThread(threadId, now))],
+    });
+    const turn = (
+      overrides: Partial<
+        Extract<OrchestrationV2DomainEvent, { readonly type: "provider-turn.updated" }>["payload"]
+      >,
+    ) => ({
+      id: providerTurnId,
+      providerThreadId,
+      nodeId: NodeId.make("served-model-node"),
+      runAttemptId: null,
+      nativeTurnRef: null,
+      ordinal: 1,
+      status: "running" as const,
+      startedAt: now,
+      completedAt: null,
+      ...overrides,
+    });
+    const writeTurn = (id: string, overrides: Parameters<typeof turn>[0]) =>
+      sink.write({
+        events: [
+          {
+            id: EventId.make(id),
+            type: "provider-turn.updated",
+            threadId,
+            occurredAt: now,
+            payload: turn(overrides),
+          },
+        ],
+      });
+    const storedServedModel = projections
+      .getThreadRecords(threadId, ["providerTurns"], { providerTurnIds: [providerTurnId] })
+      .pipe(Effect.map(({ providerTurns }) => providerTurns[0]?.servedModel));
+
+    yield* writeTurn("served-model-first", { servedModel: "minimax/MiniMax-M3.1-Flash" });
+    assert.equal(yield* storedServedModel, "minimax/MiniMax-M3.1-Flash");
+
+    // A progress checkpoint carries token usage only; the routing pick must survive it.
+    yield* writeTurn("served-model-usage", {
+      tokenUsage: { usedTokens: 10, updatedAt: "2026-12-15T00:00:00.000Z" },
+    });
+    assert.equal(yield* storedServedModel, "minimax/MiniMax-M3.1-Flash");
+
+    // An explicit reroute replaces the pick, and the following usage update keeps the new one.
+    yield* writeTurn("served-model-reroute", {
+      servedModel: "glm/glm-5.3",
+      tokenUsage: { usedTokens: 20, updatedAt: "2026-12-15T00:00:01.000Z" },
+    });
+    assert.equal(yield* storedServedModel, "glm/glm-5.3");
+    yield* writeTurn("served-model-usage-2", {
+      tokenUsage: { usedTokens: 30, updatedAt: "2026-12-15T00:00:02.000Z" },
+    });
+    assert.equal(yield* storedServedModel, "glm/glm-5.3");
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("skips a project command's pre-commit write when a thread command owns its id", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
