@@ -25,8 +25,10 @@ import * as UsageService from "../../usage/UsageService.ts";
 import { usageLimitsAreStale } from "./usageFreshness.ts";
 import {
   dayInZone,
+  daySpan,
   foldDailyUsage,
   foldDailyUsageByProvider,
+  foldModelRanking,
   isDay,
   shiftDay,
 } from "./usageHistory.ts";
@@ -187,6 +189,58 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
           }
           return { day: row.day, byProvider: slices };
         }),
+        available: scanned !== null,
+        readAt: scanned?.readAt ?? DateTime.formatIso(yield* DateTime.now),
+      });
+    }
+
+    if (scope === "ranking") {
+      // Per-(provider, model) totals for an arbitrary inclusive day range, used
+      // by the model-usage ranking panel. Buckets are the same transcript scan
+      // as the history chart; the client filters/sorts by metric and provider.
+      const today = dayInZone(
+        DateTime.toEpochMillis(yield* DateTime.now),
+        PROVIDER_USAGE_HISTORY_TIME_ZONE,
+      );
+      const sinceParam = params.get("sinceDay");
+      const untilParam = params.get("untilDay");
+      if (
+        (sinceParam !== null && !isDay(sinceParam)) ||
+        (untilParam !== null && !isDay(untilParam))
+      ) {
+        return HttpServerResponse.jsonUnsafe({ error: "invalid day" }, { status: 400 });
+      }
+      const untilDay = untilParam ?? today;
+      const sinceDay = sinceParam ?? untilDay;
+      const span = daySpan(sinceDay, untilDay);
+      if (span < 1) {
+        return HttpServerResponse.jsonUnsafe({ error: "sinceDay after untilDay" }, { status: 400 });
+      }
+      if (span > PROVIDER_USAGE_HISTORY_MAX_DAYS) {
+        return HttpServerResponse.jsonUnsafe(
+          { error: `window exceeds ${PROVIDER_USAGE_HISTORY_MAX_DAYS} days` },
+          { status: 400 },
+        );
+      }
+      const scanned = yield* usageService
+        .readSummary({
+          sinceDay,
+          untilDay,
+          timeZone: PROVIDER_USAGE_HISTORY_TIME_ZONE,
+          resolution: "day",
+        })
+        .pipe(
+          Effect.catch((error: UsageReadError) =>
+            Effect.logWarning("Provider usage ranking scan failed", { detail: error.detail }).pipe(
+              Effect.as(null),
+            ),
+          ),
+        );
+      return HttpServerResponse.jsonUnsafe({
+        timeZone: PROVIDER_USAGE_HISTORY_TIME_ZONE,
+        sinceDay,
+        untilDay,
+        rows: foldModelRanking(scanned?.buckets ?? [], sinceDay, untilDay),
         available: scanned !== null,
         readAt: scanned?.readAt ?? DateTime.formatIso(yield* DateTime.now),
       });

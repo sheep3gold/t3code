@@ -1,17 +1,25 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { UsageBucket } from "@t3tools/contracts";
 
-import { dayInZone, foldDailyUsage, isDay, shiftDay } from "./usageHistory.ts";
+import {
+  dayInZone,
+  daySpan,
+  foldDailyUsage,
+  foldModelRanking,
+  isDay,
+  shiftDay,
+} from "./usageHistory.ts";
 
 const bucket = (
   day: string,
-  provider: "claude" | "codex",
+  provider: "claude" | "codex" | "opencode",
   tokens: number,
   costUsd: number,
+  model = "model-x",
 ): UsageBucket => ({
   day: day as UsageBucket["day"],
   provider,
-  model: "model-x",
+  model,
   totals: {
     uncachedInputTokens: tokens,
     cachedInputTokens: 0,
@@ -71,6 +79,45 @@ describe("usageHistory", () => {
   it("returns an empty fold for an inverted window", () => {
     assert.deepStrictEqual(
       foldDailyUsage([], "2026-10-03" as UsageBucket["day"], "2026-10-01" as UsageBucket["day"]),
+      [],
+    );
+  });
+
+  it("folds model ranking per provider+model and sorts by tokens then cost", () => {
+    const rows = foldModelRanking(
+      [
+        bucket("2026-10-01", "claude", 100, 0, "glm-5"),
+        bucket("2026-10-01", "opencode", 100, 0, "glm-5"),
+        bucket("2026-10-02", "claude", 50, 0.2, "glm-5"),
+        bucket("2026-10-02", "codex", 500, 1),
+        bucket("2026-10-03", "claude", 999, 9, "glm-5"), // Outside the window: dropped.
+      ],
+      "2026-10-01" as UsageBucket["day"],
+      "2026-10-02" as UsageBucket["day"],
+    );
+
+    assert.deepStrictEqual(rows, [
+      { provider: "codex", model: "model-x", totalTokens: 500, costUsd: 1 },
+      { provider: "claude", model: "glm-5", totalTokens: 150, costUsd: 0.2 },
+      { provider: "opencode", model: "glm-5", totalTokens: 100, costUsd: 0 },
+    ]);
+  });
+
+  it("counts the inclusive day span and rejects inverted ranking windows", () => {
+    assert.equal(
+      daySpan("2026-10-01" as UsageBucket["day"], "2026-10-01" as UsageBucket["day"]),
+      1,
+    );
+    assert.equal(
+      daySpan("2026-10-01" as UsageBucket["day"], "2026-10-31" as UsageBucket["day"]),
+      31,
+    );
+    assert.equal(
+      daySpan("2026-10-03" as UsageBucket["day"], "2026-10-01" as UsageBucket["day"]),
+      0,
+    );
+    assert.deepStrictEqual(
+      foldModelRanking([], "2026-10-03" as UsageBucket["day"], "2026-10-01" as UsageBucket["day"]),
       [],
     );
   });
