@@ -128,3 +128,53 @@ export function foldDailyUsageByProvider(
     if (day === untilDay) return days;
   }
 }
+
+/** Inclusive calendar-day count between two `YYYY-MM-DD` days (0 when inverted). */
+export function daySpan(sinceDay: UsageDay, untilDay: UsageDay): number {
+  const sinceMs = Date.parse(`${sinceDay}T00:00:00Z`);
+  const untilMs = Date.parse(`${untilDay}T00:00:00Z`);
+  if (!Number.isFinite(sinceMs) || !Number.isFinite(untilMs) || untilMs < sinceMs) return 0;
+  return Math.round((untilMs - sinceMs) / DAY_MS) + 1;
+}
+
+export interface ModelRankingRow {
+  readonly provider: string;
+  readonly model: string;
+  readonly totalTokens: number;
+  readonly costUsd: number;
+}
+
+/**
+ * Sums the `(day, provider, model)` buckets across `[sinceDay, untilDay]` into
+ * one row per provider+model. The model-usage ranking page filters and ranks
+ * these rows client-side, so the server returns them already sorted by tokens.
+ */
+export function foldModelRanking(
+  buckets: readonly UsageBucket[],
+  sinceDay: UsageDay,
+  untilDay: UsageDay,
+): ModelRankingRow[] {
+  if (sinceDay > untilDay) return [];
+  const sums = new Map<
+    string,
+    { provider: string; model: string; totalTokens: number; costUsd: number }
+  >();
+  for (const bucket of buckets) {
+    if (bucket.day < sinceDay || bucket.day > untilDay) continue;
+    const key = `${bucket.provider}\u0000${bucket.model}`;
+    let row = sums.get(key);
+    if (row === undefined) {
+      row = { provider: bucket.provider, model: bucket.model, totalTokens: 0, costUsd: 0 };
+      sums.set(key, row);
+    }
+    row.totalTokens += totalTokens(bucket.totals);
+    row.costUsd += bucket.costUsd;
+  }
+  return [...sums.values()].sort(
+    (a, b) =>
+      b.totalTokens - a.totalTokens ||
+      b.costUsd - a.costUsd ||
+      a.provider.localeCompare(b.provider) ||
+      a.model.localeCompare(b.model),
+  );
+}
