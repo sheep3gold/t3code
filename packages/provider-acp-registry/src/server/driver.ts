@@ -27,7 +27,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { AcpRegistryAdapterV2Driver, type AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
+import { AcpRegistryAdapterDriver, type AcpRegistryAdapterDriverEnv } from "./adapter.ts";
 import { kimiUsageReader } from "./kimiUsage.ts";
 import { kiroUsageReader } from "./kiroUsage.ts";
 import { minimaxUsageReader } from "./minimaxUsage.ts";
@@ -688,7 +688,7 @@ const checkAcpRegistryProviderReadiness = Effect.fn("AcpRegistryDriver.checkProv
 );
 
 export type AcpRegistryDriverEnv =
-  | AcpRegistryAdapterV2DriverEnv
+  | AcpRegistryAdapterDriverEnv
   | Digest.Digest
   | ProviderHost.ProviderHost;
 
@@ -752,7 +752,7 @@ export const AcpRegistryDriver: ProviderDriver<
       environment,
       hostEnvironment,
     );
-    const orchestrationAdapter = yield* AcpRegistryAdapterV2Driver.create({
+    const orchestrationAdapter = yield* AcpRegistryAdapterDriver.create({
       instanceId,
       displayName,
       accentColor,

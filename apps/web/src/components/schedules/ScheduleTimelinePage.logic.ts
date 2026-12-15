@@ -1,7 +1,8 @@
 import type { EnvironmentThreadSchedule } from "@t3tools/contracts";
 import { msg, part, plural } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource as m } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 export type ScheduleGroupKey = "upcoming" | "recurring" | "paused" | "completed";
 

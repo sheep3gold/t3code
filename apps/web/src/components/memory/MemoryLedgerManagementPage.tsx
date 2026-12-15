@@ -19,9 +19,11 @@ import {
 import { useState } from "react";
 
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
-import { m } from "../../i18n/messages";
+import { mSource as m } from "gt-react";
 import { useEnvironments } from "../../state/environments";
-import { useProjects, useThreadShells } from "../../state/entities";
+import { useProjects } from "../../state/entities";
+import { useAtomValue } from "@effect/atom-react";
+import { environmentThreadShells } from "../../state/threads";
 import { memoryLedgerEnvironment, useLedger, useMemories } from "../../state/memoryLedger";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
@@ -607,7 +609,7 @@ function LedgersPanel({
 export function MemoryLedgerManagementPage() {
   const gt = useGT();
   const projects = useProjects();
-  const threads = useThreadShells();
+  const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
   const [selectedKey, setSelectedKey] = useState(() =>
     projects[0] ? projectKey(projects[0]) : "",
   );

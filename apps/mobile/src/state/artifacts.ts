@@ -14,7 +14,8 @@ import { msg, useMessages } from "gt-react-native";
 import { useCallback } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource as m } from "gt-react-native";
+import type { MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "./atom-registry";
 
 const artifactEnvironment = createEnvironmentArtifactAtoms(connectionAtomRuntime);
