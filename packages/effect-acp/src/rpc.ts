@@ -264,7 +264,9 @@ const CompatSetSessionConfigOptionRpc = Rpc.make(AGENT_METHODS.session_set_confi
     AcpSchema.SetSessionConfigOptionResponse,
     // Factory Droid answers `{}`, omitting the required option list; callers
     // keep their last known options in that case.
-    Schema.Struct({ _meta: AcpSchema.SetSessionConfigOptionResponse.fields._meta }),
+    Schema.Struct({
+      _meta: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Json))),
+    }),
   ]),
   error: AcpSchema.Error,
 });

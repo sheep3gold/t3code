@@ -235,7 +235,9 @@ describe.runIf(legacyProvider in legacyInstances)("fork ACP providers V2 live or
     `runs and resumes ${legacyProvider} through the production V2 harness`,
     () =>
       Effect.gen(function* () {
-        yield* EffectWorker.runDaemonWithOptions({ concurrency: 2 }).pipe(Effect.forkScoped);
+        yield* EffectWorker.runDaemonWithOptions({ lanes: { turns: { concurrency: 2 } } }).pipe(
+          Effect.forkScoped,
+        );
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const projectId = ProjectId.make("project:acp-registry-live");
         const threadId = ThreadId.make("thread:acp-registry-live");
