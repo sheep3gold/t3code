@@ -78,6 +78,8 @@ export const UsageBucket = Schema.Struct({
   /** Absent from older servers; merges then estimate it from the unpriced record share. */
   unpricedTokens: Schema.optional(NonNegativeInt),
   sessions: NonNegativeInt,
+  /** ISO instant of the newest record in the bucket; only summaries that asked for it carry this. */
+  lastUsedAt: Schema.optional(TrimmedNonEmptyString),
 });
 export type UsageBucket = typeof UsageBucket.Type;
 
@@ -150,6 +152,8 @@ export const UsageSummaryInput = Schema.Struct({
   resolution: Schema.optional(UsageResolution),
   sinceTime: Schema.optional(TrimmedNonEmptyString),
   untilTime: Schema.optional(TrimmedNonEmptyString),
+  /** Also report each bucket's `lastUsedAt`. Buckets without it cannot say when inside the day usage happened. */
+  includeLastUsedAt: Schema.optional(Schema.Boolean),
   awaitRefresh: Schema.optional(Schema.Boolean),
   /** Accept an immediate answer from the last scan; its sources are marked refreshing. */
   provisional: Schema.optional(Schema.Boolean),

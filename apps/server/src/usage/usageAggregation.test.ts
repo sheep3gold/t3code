@@ -1,6 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
+import {
+  preAggregateFileRecords,
+  resolveModelAliases,
+  UsageAggregator,
+} from "./usageAggregation.ts";
 import type { RateTable } from "./usagePricing.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 
@@ -192,5 +196,38 @@ describe("UsageAggregator", () => {
     expect(result.buckets[0]?.records).toBe(2);
     expect(result.buckets[0]?.costUsd).toBeCloseTo(0.00925, 9);
     expect(result.buckets[0]?.unpricedRecords).toBe(0);
+  });
+
+  it("reports each bucket's newest record time only when asked, raw and pre-aggregated alike", () => {
+    const records = [
+      record({ timestampMs: Date.parse("2026-08-07T10:00:00.000Z") }),
+      record({ timestampMs: Date.parse("2026-08-07T09:30:00.000Z"), sessionId: "session-b" }),
+      record({ timestampMs: Date.parse("2026-08-06T23:30:00.000Z"), model: "kimi-k3" }),
+    ];
+    const options = { timeZone: "UTC", sinceDay: "2026-08-01", untilDay: "2026-08-31", rates };
+
+    const tracked = new UsageAggregator({ ...options, includeLastUsedAt: true });
+    for (const item of records) tracked.add(item);
+    const timed = tracked.finish().buckets;
+    expect(timed).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          model: "claude-fable-5",
+          lastUsedAt: "2026-08-07T10:00:00.000Z",
+        }),
+        expect.objectContaining({ model: "kimi-k3", lastUsedAt: "2026-08-06T23:30:00.000Z" }),
+      ]),
+    );
+    // Summaries that did not ask keep their exact shape.
+    expect(aggregate(records).buckets).toEqual(
+      timed.map(({ lastUsedAt: _lastUsedAt, ...rest }) => rest),
+    );
+
+    const plainRollup = preAggregateFileRecords(records, options);
+    expect(plainRollup.buckets.every((bucket) => bucket.lastTimestampMs === undefined)).toBe(true);
+    const rollup = preAggregateFileRecords(records, { ...options, includeLastUsedAt: true });
+    const fromRollup = new UsageAggregator({ ...options, includeLastUsedAt: true });
+    for (const bucket of rollup.buckets) fromRollup.addPreAggregated(bucket);
+    expect(fromRollup.finish().buckets).toEqual(timed);
   });
 });
