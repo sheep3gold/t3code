@@ -65,6 +65,8 @@ interface MutableBucket {
   unpricedTokens: number;
   providerReportedRecords: number;
   sessions: Set<string>;
+  /** Newest record time in the bucket; reported as `lastUsedAt` only when asked for. */
+  lastTimestampMs: number | null;
 }
 
 export interface AggregateOptions {
@@ -79,6 +81,8 @@ export interface AggregateOptions {
   readonly resolution?: UsageResolution;
   readonly sinceTimeMs?: number;
   readonly untilTimeMs?: number;
+  /** Report each bucket's newest record time as `lastUsedAt`. */
+  readonly includeLastUsedAt?: boolean;
 }
 
 export function usageTimestampFilter(
@@ -172,6 +176,8 @@ export interface PreAggregatedDayBucket {
   readonly unpricedTokens: number;
   readonly providerReportedRecords: number;
   readonly sessionIds: readonly string[];
+  /** Newest record time; present only when the rollup was built with `includeLastUsedAt`. */
+  readonly lastTimestampMs?: number;
 }
 
 export interface PreAggregatedFileRollup {
@@ -182,7 +188,13 @@ export interface PreAggregatedFileRollup {
 
 export type PreAggregateOptions = Pick<
   AggregateOptions,
-  "timeZone" | "rates" | "priceOverrides" | "modelAliases" | "rateModel" | "modelFilter"
+  | "timeZone"
+  | "rates"
+  | "priceOverrides"
+  | "modelAliases"
+  | "rateModel"
+  | "modelFilter"
+  | "includeLastUsedAt"
 >;
 
 /**
@@ -242,6 +254,7 @@ export function preAggregateFileRecords(
           unpricedTokens: 0,
           providerReportedRecords: 0,
           sessions: new Set<string>(),
+          lastTimestampMs: null,
         },
       };
       buckets.set(key, entry);
@@ -267,6 +280,9 @@ export function preAggregateFileRecords(
       unpricedTokens: bucket.unpricedTokens,
       providerReportedRecords: bucket.providerReportedRecords,
       sessionIds: [...bucket.sessions],
+      ...(options.includeLastUsedAt === true && bucket.lastTimestampMs !== null
+        ? { lastTimestampMs: bucket.lastTimestampMs }
+        : {}),
     });
   }
   return { buckets: result, rawDays: [...rawDays] };
@@ -318,6 +334,9 @@ function accumulateRecord(
       record.totals.outputTokens;
   }
   if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
+  if (bucket.lastTimestampMs === null || record.timestampMs > bucket.lastTimestampMs) {
+    bucket.lastTimestampMs = record.timestampMs;
+  }
 }
 
 export interface AggregateResult {
@@ -507,6 +526,13 @@ export class UsageAggregator {
     bucket.unpricedTokens += entry.unpricedTokens;
     bucket.providerReportedRecords += entry.providerReportedRecords;
     for (const sessionId of entry.sessionIds) bucket.sessions.add(sessionId);
+    const lastTimestampMs = entry.lastTimestampMs;
+    if (
+      lastTimestampMs !== undefined &&
+      (bucket.lastTimestampMs === null || lastTimestampMs > bucket.lastTimestampMs)
+    ) {
+      bucket.lastTimestampMs = lastTimestampMs;
+    }
     return true;
   }
 
@@ -589,6 +615,7 @@ export class UsageAggregator {
         unpricedTokens: 0,
         providerReportedRecords: 0,
         sessions: new Set<string>(),
+        lastTimestampMs: null,
       };
       this.#buckets.set(key, bucket);
     }
@@ -639,6 +666,9 @@ export class UsageAggregator {
         unpricedRecords: bucket.unpricedRecords,
         unpricedTokens: bucket.unpricedTokens,
         sessions: bucket.sessions.size,
+        ...(this.#options.includeLastUsedAt === true && bucket.lastTimestampMs !== null
+          ? { lastUsedAt: new Date(bucket.lastTimestampMs).toISOString() }
+          : {}),
       });
     }
     buckets.sort(

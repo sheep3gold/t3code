@@ -83,23 +83,53 @@ describe("usageHistory", () => {
     );
   });
 
-  it("folds model ranking per provider+model and sorts by tokens then cost", () => {
+  it("folds model ranking per provider+model and keeps the last day and time used", () => {
     const rows = foldModelRanking(
       [
-        bucket("2026-10-01", "claude", 100, 0, "glm-5"),
+        {
+          ...bucket("2026-10-01", "claude", 100, 0, "glm-5"),
+          lastUsedAt: "2026-10-01T02:30:00.000Z",
+        },
+        // A scan that was not asked for times leaves the bucket without one.
         bucket("2026-10-01", "opencode", 100, 0, "glm-5"),
-        bucket("2026-10-02", "claude", 50, 0.2, "glm-5"),
-        bucket("2026-10-02", "codex", 500, 1),
-        bucket("2026-10-03", "claude", 999, 9, "glm-5"), // Outside the window: dropped.
+        {
+          ...bucket("2026-10-02", "claude", 50, 0.2, "glm-5"),
+          lastUsedAt: "2026-10-02T08:00:00.000Z",
+        },
+        { ...bucket("2026-10-02", "codex", 500, 1), lastUsedAt: "2026-10-02T09:15:00.000Z" },
+        {
+          ...bucket("2026-10-03", "claude", 999, 9, "glm-5"),
+          lastUsedAt: "2026-10-03T00:00:00.000Z",
+        }, // Outside the window: dropped.
       ],
       "2026-10-01" as UsageBucket["day"],
       "2026-10-02" as UsageBucket["day"],
     );
 
     assert.deepStrictEqual(rows, [
-      { provider: "codex", model: "model-x", totalTokens: 500, costUsd: 1 },
-      { provider: "claude", model: "glm-5", totalTokens: 150, costUsd: 0.2 },
-      { provider: "opencode", model: "glm-5", totalTokens: 100, costUsd: 0 },
+      {
+        provider: "codex",
+        model: "model-x",
+        totalTokens: 500,
+        costUsd: 1,
+        lastDay: "2026-10-02" as UsageBucket["day"],
+        lastUsedAt: "2026-10-02T09:15:00.000Z",
+      },
+      {
+        provider: "claude",
+        model: "glm-5",
+        totalTokens: 150,
+        costUsd: 0.2,
+        lastDay: "2026-10-02" as UsageBucket["day"],
+        lastUsedAt: "2026-10-02T08:00:00.000Z",
+      },
+      {
+        provider: "opencode",
+        model: "glm-5",
+        totalTokens: 100,
+        costUsd: 0,
+        lastDay: "2026-10-01" as UsageBucket["day"],
+      },
     ]);
   });
 

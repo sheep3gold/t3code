@@ -1107,6 +1107,7 @@ export const make = Effect.gen(function* () {
       input.resolution ?? "day",
       input.modelFilter ?? null,
       persistedSummarySettings(settings),
+      input.includeLastUsedAt === true,
     ]);
 
   const rememberPersistedSummary = (
@@ -1714,6 +1715,7 @@ export const make = Effect.gen(function* () {
       settings,
       ratesVer,
       cacheVer,
+      input.includeLastUsedAt === true,
     ]);
 
   const rememberSummary = (key: string, summary: UsageSummary, scannedAtMs: number) => {
@@ -2357,6 +2359,7 @@ export const make = Effect.gen(function* () {
     const rateModelResolver = (provider: UsageProviderKind, model: string) =>
       providerRateModels.get(provider)?.(model);
 
+    const includeLastUsedAt = input.includeLastUsedAt === true;
     const aggregator = new UsageAggregator({
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
@@ -2368,6 +2371,7 @@ export const make = Effect.gen(function* () {
       modelAliases,
       rateModel: rateModelResolver,
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
+      ...(includeLastUsedAt ? { includeLastUsedAt: true } : {}),
     });
 
     let resolvedAny = false;
@@ -2468,6 +2472,7 @@ export const make = Effect.gen(function* () {
           settings.usagePriceOverrides,
           settings.usageModelAliases,
           input.modelFilter ?? null,
+          includeLastUsedAt,
         ])
       : "";
     const rollupDayFormatter = isDaily ? makeUsageDayFormatter(input.timeZone) : undefined;
@@ -2484,6 +2489,7 @@ export const make = Effect.gen(function* () {
           modelAliases,
           rateModel: rateModelResolver,
           ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
+          ...(includeLastUsedAt ? { includeLastUsedAt: true } : {}),
         },
         rollupDayFormatter,
       );
@@ -2764,6 +2770,8 @@ export const make = Effect.gen(function* () {
       provisional,
       input.modelFilter ?? null,
       !provisional ? (input.maxStaleMs ?? 0) : 0,
+      // Buckets with `lastUsedAt` are not interchangeable with those without.
+      input.includeLastUsedAt === true,
     ]);
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (

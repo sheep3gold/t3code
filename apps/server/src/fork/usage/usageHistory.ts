@@ -142,6 +142,10 @@ export interface ModelRankingRow {
   readonly model: string;
   readonly totalTokens: number;
   readonly costUsd: number;
+  /** Last calendar day inside the window on which this provider+model was used. */
+  readonly lastDay: UsageDay;
+  /** ISO instant of the newest record folded into the row; absent when the scan did not report times. */
+  readonly lastUsedAt?: string;
 }
 
 /**
@@ -157,24 +161,47 @@ export function foldModelRanking(
   if (sinceDay > untilDay) return [];
   const sums = new Map<
     string,
-    { provider: string; model: string; totalTokens: number; costUsd: number }
+    {
+      provider: string;
+      model: string;
+      totalTokens: number;
+      costUsd: number;
+      lastDay: UsageDay;
+      lastUsedAt?: string;
+    }
   >();
   for (const bucket of buckets) {
     if (bucket.day < sinceDay || bucket.day > untilDay) continue;
     const key = `${bucket.provider}\u0000${bucket.model}`;
     let row = sums.get(key);
     if (row === undefined) {
-      row = { provider: bucket.provider, model: bucket.model, totalTokens: 0, costUsd: 0 };
+      row = {
+        provider: bucket.provider,
+        model: bucket.model,
+        totalTokens: 0,
+        costUsd: 0,
+        lastDay: bucket.day,
+      };
       sums.set(key, row);
     }
     row.totalTokens += totalTokens(bucket.totals);
     row.costUsd += bucket.costUsd;
+    if (bucket.day > row.lastDay) row.lastDay = bucket.day;
+    // ISO instants from one scanner share a format, so the latest one also sorts last.
+    if (
+      bucket.lastUsedAt !== undefined &&
+      (row.lastUsedAt === undefined || bucket.lastUsedAt > row.lastUsedAt)
+    ) {
+      row.lastUsedAt = bucket.lastUsedAt;
+    }
   }
-  return [...sums.values()].sort(
-    (a, b) =>
-      b.totalTokens - a.totalTokens ||
-      b.costUsd - a.costUsd ||
-      a.provider.localeCompare(b.provider) ||
-      a.model.localeCompare(b.model),
-  );
+  return [...sums.values()]
+    .map(({ lastUsedAt, ...row }) => (lastUsedAt === undefined ? row : { ...row, lastUsedAt }))
+    .sort(
+      (a, b) =>
+        b.totalTokens - a.totalTokens ||
+        b.costUsd - a.costUsd ||
+        a.provider.localeCompare(b.provider) ||
+        a.model.localeCompare(b.model),
+    );
 }

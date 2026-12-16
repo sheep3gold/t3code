@@ -195,9 +195,9 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
     }
 
     if (scope === "ranking") {
-      // Per-(provider, model) totals for an arbitrary inclusive day range, used
-      // by the model-usage ranking panel. Buckets are the same transcript scan
-      // as the history chart; the client filters/sorts by metric and provider.
+      // Per-(provider, model) totals for an inclusive day range; `includeLastUsedAt`
+      // keeps the newest record time per bucket so each row can say when the model
+      // was last used, not only on which day.
       const today = dayInZone(
         DateTime.toEpochMillis(yield* DateTime.now),
         PROVIDER_USAGE_HISTORY_TIME_ZONE,
@@ -228,6 +228,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
           untilDay,
           timeZone: PROVIDER_USAGE_HISTORY_TIME_ZONE,
           resolution: "day",
+          includeLastUsedAt: true,
         })
         .pipe(
           Effect.catch((error: UsageReadError) =>

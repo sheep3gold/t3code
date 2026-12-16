@@ -3677,4 +3677,38 @@ describe("UsageService", () => {
         );
       }),
   );
+
+  it.effect("reports each bucket's newest record time only to summaries that ask for it", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+      const { transcript, home, settings } = yield* setup;
+      const later = claudeLine(2, 7).replace("2026-08-01T10:00:00Z", "2026-08-01T11:30:00Z");
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5) + later));
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const plain = yield* service.readSummary(WINDOW);
+        assert.isAbove(plain.buckets.length, 0);
+        assert.isTrue(plain.buckets.every((bucket) => bucket.lastUsedAt === undefined));
+
+        const timed = yield* service.readSummary({ ...WINDOW, includeLastUsedAt: true });
+        assert.deepStrictEqual(
+          timed.buckets.map(({ lastUsedAt: _lastUsedAt, ...rest }) => rest),
+          plain.buckets.map((bucket) => ({ ...bucket })),
+        );
+        assert.deepStrictEqual(
+          timed.buckets.map((bucket) => bucket.lastUsedAt),
+          ["2026-08-01T11:30:00.000Z"],
+        );
+
+        // Neither answer leaks into a later read of the other kind.
+        const again = yield* service.readSummary({ ...WINDOW, includeLastUsedAt: true });
+        assert.strictEqual(again.buckets[0]?.lastUsedAt, "2026-08-01T11:30:00.000Z");
+        const stillPlain = yield* service.readSummary(WINDOW);
+        assert.isTrue(stillPlain.buckets.every((bucket) => bucket.lastUsedAt === undefined));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-service-last-used-at", home, settings })),
+      );
+    }),
+  );
 });
