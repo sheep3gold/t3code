@@ -87,9 +87,10 @@ describe("local turn usage", () => {
     assert.isTrue(isGrokQuotaModel("xai/grok-4"));
     assert.isFalse(isGrokQuotaModel("gemini-4-hydrogen-high"));
     const usage = foldInstanceUsage(
-      [turn(), turn({ model: "gemini-4-hydrogen-high", inputTokens: 700, outputTokens: 16 })].filter(
-        (row) => isGrokQuotaModel(row.model),
-      ),
+      [
+        turn(),
+        turn({ model: "gemini-4-hydrogen-high", inputTokens: 700, outputTokens: 16 }),
+      ].filter((row) => isGrokQuotaModel(row.model)),
       "cursor",
       true,
       "2026-12-17" as UsageDay,
