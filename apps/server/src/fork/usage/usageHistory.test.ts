@@ -133,6 +133,50 @@ describe("usageHistory", () => {
     ]);
   });
 
+  it("folds a repeated vendor prefix into the same quota model", () => {
+    const rows = foldModelRanking(
+      [
+        {
+          ...bucket("2026-10-01", "claude", 100, 0, "glm-5.4"),
+          lastUsedAt: "2026-10-01T02:00:00.000Z",
+        },
+        {
+          ...bucket("2026-10-01", "claude", 40, 0.1, "glm/glm-5.4"),
+          lastUsedAt: "2026-10-01T08:00:00.000Z",
+        },
+        bucket("2026-10-01", "claude", 10, 0, "opencode/deepseek-v4.1-flash"),
+        bucket("2026-10-01", "opencode", 5, 0, "glm-5.4"),
+      ],
+      "2026-10-01" as UsageBucket["day"],
+      "2026-10-01" as UsageBucket["day"],
+    );
+
+    assert.deepStrictEqual(rows, [
+      {
+        provider: "claude",
+        model: "glm-5.4",
+        totalTokens: 140,
+        costUsd: 0.1,
+        lastDay: "2026-10-01" as UsageBucket["day"],
+        lastUsedAt: "2026-10-01T08:00:00.000Z",
+      },
+      {
+        provider: "claude",
+        model: "opencode/deepseek-v4.1-flash",
+        totalTokens: 10,
+        costUsd: 0,
+        lastDay: "2026-10-01" as UsageBucket["day"],
+      },
+      {
+        provider: "opencode",
+        model: "glm-5.4",
+        totalTokens: 5,
+        costUsd: 0,
+        lastDay: "2026-10-01" as UsageBucket["day"],
+      },
+    ]);
+  });
+
   it("counts the inclusive day span and rejects inverted ranking windows", () => {
     assert.equal(
       daySpan("2026-10-01" as UsageBucket["day"], "2026-10-01" as UsageBucket["day"]),

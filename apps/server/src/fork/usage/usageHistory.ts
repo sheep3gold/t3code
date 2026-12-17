@@ -137,6 +137,22 @@ export function daySpan(sinceDay: UsageDay, untilDay: UsageDay): number {
   return Math.round((untilMs - sinceMs) / DAY_MS) + 1;
 }
 
+/**
+ * `glm/glm-5.4` and `glm-5.4` are one GLM plan model: the gateway repeats the
+ * vendor in front of a name that already starts with it. Other `vendor/model`
+ * ids (opencode/deepseek-v4.1-flash) name a different route and stay distinct.
+ */
+export function canonicalQuotaModel(model: string): string {
+  const slash = model.indexOf("/");
+  if (slash <= 0 || slash !== model.lastIndexOf("/")) return model;
+  const vendor = model.slice(0, slash);
+  const name = model.slice(slash + 1);
+  const head = vendor.toLowerCase();
+  const body = name.toLowerCase();
+  if (body === head || body.startsWith(`${head}-`) || body.startsWith(`${head}.`)) return name;
+  return model;
+}
+
 export interface ModelRankingRow {
   readonly provider: string;
   readonly model: string;
@@ -172,12 +188,13 @@ export function foldModelRanking(
   >();
   for (const bucket of buckets) {
     if (bucket.day < sinceDay || bucket.day > untilDay) continue;
-    const key = `${bucket.provider}\u0000${bucket.model}`;
+    const model = canonicalQuotaModel(bucket.model);
+    const key = `${bucket.provider}\u0000${model}`;
     let row = sums.get(key);
     if (row === undefined) {
       row = {
         provider: bucket.provider,
-        model: bucket.model,
+        model,
         totalTokens: 0,
         costUsd: 0,
         lastDay: bucket.day,
