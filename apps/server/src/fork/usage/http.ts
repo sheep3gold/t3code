@@ -4,7 +4,12 @@
  * pages, with fork quota probes; a raw `HttpRouter` route (untyped JSON).
  * @module fork/usage/http
  */
-import { AuthOrchestrationReadScope, UsageReadError, type UsageBucket } from "@t3tools/contracts";
+import {
+  AuthOrchestrationReadScope,
+  UsageReadError,
+  type UsageBucket,
+  type UsageInstanceUsage,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -147,7 +152,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
 
     // Official scans miss subscriptions that only publish a percent. Turns we
     // already stored fill those cards, the chart, and the ranking.
-    const countedTurns = yield* readCountedTurns;
+    const countedTurns = yield* readCountedTurns();
     const countedToday = dayInZone(
       DateTime.toEpochMillis(yield* DateTime.now),
       PROVIDER_USAGE_HISTORY_TIME_ZONE,
@@ -168,19 +173,15 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
     const usageOrCounted = (
       instanceId: string,
       driver: string,
-      official: {
-        readonly available?: boolean;
-        readonly totalTokens?: number;
-        readonly todayTokens?: number;
-        readonly allTimeTokens?: number;
-      },
-    ) =>
-      driver !== "cursor" && driver !== "grok"
-        ? official
-        : usageReportsTokens(official)
-          ? official
-          : (foldInstanceUsage(countedTurns, instanceId, driver === "cursor", countedToday) ??
-            official);
+      official: UsageInstanceUsage | { readonly available: false },
+    ): UsageInstanceUsage | { readonly available: false } => {
+      if ((driver === "cursor" || driver === "grok") && !usageReportsTokens(official)) {
+        return (
+          foldInstanceUsage(countedTurns, instanceId, driver === "cursor", countedToday) ?? official
+        );
+      }
+      return official;
+    };
 
     if (scope === "history") {
       // Daily rows for the model-usage page's chart: one entry per calendar
