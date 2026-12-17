@@ -4,7 +4,7 @@
  * pages, with fork quota probes; a raw `HttpRouter` route (untyped JSON).
  * @module fork/usage/http
  */
-import { AuthOrchestrationReadScope, UsageReadError } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, UsageReadError, type UsageBucket } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -41,6 +41,12 @@ import {
   readGemmaUsage,
 } from "./gemmaUsage.ts";
 import { hasUsageProbe, readInstanceUsageLimits } from "./usageQuotaProbe.ts";
+import {
+  foldInstanceUsage,
+  readCountedTurns,
+  uncoveredTurnBuckets,
+  usageReportsTokens,
+} from "./localTurnUsage.ts";
 
 const PROVIDER_USAGE_SUMMARY_PATH = "/api/provider-usage-summary";
 
@@ -139,6 +145,43 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
       });
     }
 
+    // Official scans miss subscriptions that only publish a percent. Turns we
+    // already stored fill those cards, the chart, and the ranking.
+    const countedTurns = yield* readCountedTurns;
+    const countedToday = dayInZone(
+      DateTime.toEpochMillis(yield* DateTime.now),
+      PROVIDER_USAGE_HISTORY_TIME_ZONE,
+    );
+    const providerByInstance = new Map(
+      providers.map((provider) => [provider.instanceId, provider.driver] as const),
+    );
+    // Claude and the other transcript providers already report tokens. Cursor and
+    // Grok often publish only a quota percent, so their turns are the count.
+    const selfCountedTurns = countedTurns.filter((turn) => {
+      const driver = providerByInstance.get(turn.instanceId);
+      return driver === "cursor" || driver === "grok";
+    });
+    const withCountedTurns = (official: readonly UsageBucket[]) => [
+      ...official,
+      ...uncoveredTurnBuckets(selfCountedTurns, official, providerByInstance),
+    ];
+    const usageOrCounted = (
+      instanceId: string,
+      driver: string,
+      official: {
+        readonly available?: boolean;
+        readonly totalTokens?: number;
+        readonly todayTokens?: number;
+        readonly allTimeTokens?: number;
+      },
+    ) =>
+      driver !== "cursor" && driver !== "grok"
+        ? official
+        : usageReportsTokens(official)
+          ? official
+          : (foldInstanceUsage(countedTurns, instanceId, driver === "cursor", countedToday) ??
+            official);
+
     if (scope === "history") {
       // Daily rows for the model-usage page's chart: one entry per calendar
       // day, zero-filled, folded from the same transcript scan the usage page
@@ -172,8 +215,9 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
             ),
           ),
         );
-      const daily = foldDailyUsage(scanned?.buckets ?? [], sinceDay, untilDay);
-      const byProvider = foldDailyUsageByProvider(scanned?.buckets ?? [], sinceDay, untilDay);
+      const historyBuckets = withCountedTurns(scanned?.buckets ?? []);
+      const daily = foldDailyUsage(historyBuckets, sinceDay, untilDay);
+      const byProvider = foldDailyUsageByProvider(historyBuckets, sinceDay, untilDay);
       const gemma = yield* readGemma;
       return HttpServerResponse.jsonUnsafe({
         timeZone: PROVIDER_USAGE_HISTORY_TIME_ZONE,
@@ -241,7 +285,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
         timeZone: PROVIDER_USAGE_HISTORY_TIME_ZONE,
         sinceDay,
         untilDay,
-        rows: foldModelRanking(scanned?.buckets ?? [], sinceDay, untilDay),
+        rows: foldModelRanking(withCountedTurns(scanned?.buckets ?? []), sinceDay, untilDay),
         available: scanned !== null,
         readAt: scanned?.readAt ?? DateTime.formatIso(yield* DateTime.now),
       });
@@ -328,7 +372,9 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
       return HttpServerResponse.jsonUnsafe({
         provider: {
           ...providerIdentity(currentProvider),
-          usage: gemma?.provider.usage ?? transcriptUsage,
+          usage:
+            gemma?.provider.usage ??
+            usageOrCounted(currentProvider.instanceId, currentProvider.driver, transcriptUsage),
           usageLimits: gemma?.provider.usageLimits ??
             limits ??
             currentProvider.usageLimits ?? {
@@ -406,7 +452,11 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
         usage:
           local && gemma
             ? gemma.provider.usage
-            : (usageByInstance.get(provider.instanceId) ?? { available: false }),
+            : usageOrCounted(
+                provider.instanceId,
+                provider.driver,
+                usageByInstance.get(provider.instanceId) ?? { available: false },
+              ),
         usageLimits:
           local && gemma
             ? gemma.provider.usageLimits

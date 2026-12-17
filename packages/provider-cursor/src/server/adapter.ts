@@ -2556,6 +2556,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           ...(input.completedAt === null || input.context.usage === undefined
             ? {}
             : {
+                // Billing only reports a percent. The requested model is what this turn ran,
+                // so a later count can attribute the tokens without asking Cursor again.
+                model: input.context.input.modelSelection.model,
                 turnTokenUsage: {
                   usageScope: "main_agent",
                   usageStatus: input.status === "completed" ? "complete" : "partial",
@@ -2568,6 +2571,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     ? {}
                     : { reasoningTokens: input.context.usage.reasoningTokens }),
                   hasSubagents: input.context.subagents.size > 0,
+                  models: [input.context.input.modelSelection.model],
                 },
               }),
         });
