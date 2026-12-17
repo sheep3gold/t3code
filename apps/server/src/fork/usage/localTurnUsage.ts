@@ -1,10 +1,6 @@
 /**
- * Token totals T3 already stored on each provider turn.
- *
- * Some subscriptions only publish a percent (Grok Build's billing call is one
- * of them) and then the transcript scan stays at zero. The turn record is
- * enough to count those tokens ourselves. Official rows for the same model
- * win, so a later account export is not added twice.
+ * Token totals T3 already stored on each provider turn: some subscriptions only
+ * publish a percent, so count those tokens here; official rows for the same model win.
  * @module fork/usage/localTurnUsage
  */
 import type {
@@ -58,7 +54,7 @@ export function isGrokQuotaModel(model: string): boolean {
   return name === "grok" || name.startsWith("grok-");
 }
 
-export function usageProviderForDriver(driver: string | undefined): UsageProviderKind | null {
+function usageProviderForDriver(driver: string | undefined): UsageProviderKind | null {
   if (driver === "claudeAgent") return "claude";
   if (driver !== undefined && USAGE_PROVIDERS.has(driver)) return driver as UsageProviderKind;
   return null;
