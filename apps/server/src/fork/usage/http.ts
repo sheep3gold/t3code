@@ -157,9 +157,10 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
       DateTime.toEpochMillis(yield* DateTime.now),
       PROVIDER_USAGE_HISTORY_TIME_ZONE,
     );
-    const providerByInstance = new Map(
-      providers.map((provider) => [provider.instanceId, provider.driver] as const),
-    );
+    const providerByInstance = new Map<string, string>();
+    for (const provider of providers) {
+      providerByInstance.set(provider.instanceId, provider.driver);
+    }
     // Claude and the other transcript providers already report tokens. Cursor and
     // Grok often publish only a quota percent, so their turns are the count.
     const selfCountedTurns = countedTurns.filter((turn) => {
