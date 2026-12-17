@@ -93,10 +93,10 @@ export function turnTotals(turn: CountedTurn, inputIncludesCache: boolean): Usag
 export function usageReportsTokens(
   usage:
     | {
-        readonly available?: boolean;
-        readonly totalTokens?: number;
-        readonly todayTokens?: number;
-        readonly allTimeTokens?: number;
+        readonly available?: boolean | undefined;
+        readonly totalTokens?: number | undefined;
+        readonly todayTokens?: number | undefined;
+        readonly allTimeTokens?: number | undefined;
       }
     | null
     | undefined,
