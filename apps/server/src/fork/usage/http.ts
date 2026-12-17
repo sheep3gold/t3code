@@ -48,6 +48,7 @@ import {
 import { hasUsageProbe, readInstanceUsageLimits } from "./usageQuotaProbe.ts";
 import {
   foldInstanceUsage,
+  isGrokQuotaModel,
   readCountedTurns,
   uncoveredTurnBuckets,
   usageReportsTokens,
@@ -163,9 +164,11 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
     }
     // Claude and the other transcript providers already report tokens. Cursor and
     // Grok often publish only a quota percent, so their turns are the count.
+    // The bar on this card is the Grok subscription, so a Gemini turn on the
+    // same Cursor instance stays off it.
     const selfCountedTurns = countedTurns.filter((turn) => {
       const driver = providerByInstance.get(turn.instanceId);
-      return driver === "cursor" || driver === "grok";
+      return (driver === "cursor" || driver === "grok") && isGrokQuotaModel(turn.model);
     });
     const withCountedTurns = (official: readonly UsageBucket[]) => [
       ...official,
@@ -178,7 +181,8 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
     ): UsageInstanceUsage | { readonly available: false } => {
       if ((driver === "cursor" || driver === "grok") && !usageReportsTokens(official)) {
         return (
-          foldInstanceUsage(countedTurns, instanceId, driver === "cursor", countedToday) ?? official
+          foldInstanceUsage(selfCountedTurns, instanceId, driver === "cursor", countedToday) ??
+          official
         );
       }
       return official;
