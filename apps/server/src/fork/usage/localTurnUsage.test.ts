@@ -3,6 +3,7 @@ import type { UsageBucket, UsageDay } from "@t3tools/contracts";
 
 import {
   foldInstanceUsage,
+  isGrokQuotaModel,
   turnTotals,
   uncoveredTurnBuckets,
   usageReportsTokens,
@@ -78,6 +79,21 @@ describe("local turn usage", () => {
     assert.equal(usage?.totalTokens, 125);
     // Dec 10 is outside the trailing week, so it counts only in the all-time total.
     assert.equal(usage?.allTimeTokens, 135);
+    assert.deepEqual(usage?.models, [{ model: "grok-4.7", totalTokens: 125, costUsd: 0 }]);
+  });
+
+  it("does not treat a Gemini model as Grok quota", () => {
+    assert.isTrue(isGrokQuotaModel("grok-4.7"));
+    assert.isTrue(isGrokQuotaModel("xai/grok-4"));
+    assert.isFalse(isGrokQuotaModel("gemini-4-hydrogen-high"));
+    const usage = foldInstanceUsage(
+      [turn(), turn({ model: "gemini-4-hydrogen-high", inputTokens: 700, outputTokens: 16 })].filter(
+        (row) => isGrokQuotaModel(row.model),
+      ),
+      "cursor",
+      true,
+      "2026-12-17" as UsageDay,
+    );
     assert.deepEqual(usage?.models, [{ model: "grok-4.7", totalTokens: 125, costUsd: 0 }]);
   });
 

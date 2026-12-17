@@ -52,6 +52,12 @@ export interface CountedTurn {
   readonly reasoningTokens: number;
 }
 
+/** Grok Build's weekly bar is the Grok subscription. Gemini and other families are not that quota. */
+export function isGrokQuotaModel(model: string): boolean {
+  const name = model.slice(model.lastIndexOf("/") + 1).toLowerCase();
+  return name === "grok" || name.startsWith("grok-");
+}
+
 export function usageProviderForDriver(driver: string | undefined): UsageProviderKind | null {
   if (driver === "claudeAgent") return "claude";
   if (driver !== undefined && USAGE_PROVIDERS.has(driver)) return driver as UsageProviderKind;
