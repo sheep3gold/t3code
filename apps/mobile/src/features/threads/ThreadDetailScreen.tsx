@@ -220,7 +220,9 @@ import {
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { AssistantOptionChips } from "./AssistantOptionChips";
 import {
+  parseAssistantOptions,
   resolveActiveOptionSource,
+  resolveOptionCandidateItem,
   toggleOptionInPrompt,
 } from "@t3tools/client-runtime/assistantOptions";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
@@ -471,6 +473,9 @@ const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
 );
 const EMPTY_TIMELINE_SEQUENCE_ATOM = Atom.make(0).pipe(
   Atom.withLabel("mobile-thread-timeline-sequence:empty"),
+);
+const EMPTY_OPTION_CANDIDATE_TEXT_ATOM = Atom.make<string | null>(null).pipe(
+  Atom.withLabel("mobile-thread-option-candidate-text:empty"),
 );
 
 /**
@@ -1111,20 +1116,42 @@ function ThreadDetailBody(
    * assistant turn that offered them: once the user replies, that turn is over
    * and its candidates are a stale action the user should not be able to click.
    */
-  const activeOptionSource = resolveActiveOptionSource(
-    (selectedThreadFeed ?? []).flatMap((entry) =>
-      entry.type === "message"
-        ? [
-            {
-              id: entry.message.id,
-              role: entry.message.role,
-              text: entry.message.text,
-              streaming: entry.message.streaming,
-            },
-          ]
-        : [],
-    ),
+  const quietVisibleTurnItems = useQuietVisibleTurnItems(
+    selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null,
   );
+  // Server threads render through ThreadTimelineFeed, and the quiet rows carry no
+  // assistant text: locate the candidate reply structurally and read only its text.
+  const optionCandidateItem =
+    selectedThreadFeed === undefined ? resolveOptionCandidateItem(quietVisibleTurnItems) : null;
+  const optionCandidateText = useAtomValue(
+    optionCandidateItem !== null && props.selectedThreadDetailRef !== null
+      ? environmentThreadDetails.assistantMessageTextAtom(
+          props.selectedThreadDetailRef,
+          optionCandidateItem.itemId,
+        )
+      : EMPTY_OPTION_CANDIDATE_TEXT_ATOM,
+  );
+  const optionCandidateOptions =
+    optionCandidateText === null ? [] : (parseAssistantOptions(optionCandidateText)?.options ?? []);
+  const activeOptionSource =
+    selectedThreadFeed !== undefined
+      ? resolveActiveOptionSource(
+          selectedThreadFeed.flatMap((entry) =>
+            entry.type === "message"
+              ? [
+                  {
+                    id: entry.message.id,
+                    role: entry.message.role,
+                    text: entry.message.text,
+                    streaming: entry.message.streaming,
+                  },
+                ]
+              : [],
+          ),
+        )
+      : optionCandidateItem !== null && optionCandidateOptions.length > 0
+        ? { messageId: optionCandidateItem.messageId, options: optionCandidateOptions }
+        : null;
   /**
    * The arrow consumes the candidate set. The send it starts makes every chip
    * of that turn meaningless, so they go on the tap instead of waiting for the
@@ -1136,9 +1163,6 @@ function ThreadDetailBody(
     activeOptionSource !== null && activeOptionSource.messageId !== sentOptionMessageId
       ? activeOptionSource.options
       : [];
-  const quietVisibleTurnItems = useQuietVisibleTurnItems(
-    selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null,
-  );
   // A palette message result opens the thread at that message: earlier
   // history loads until the message is in the feed, which then scrolls to it.
   const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>

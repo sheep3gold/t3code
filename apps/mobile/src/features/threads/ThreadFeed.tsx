@@ -2281,7 +2281,11 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       ? environmentThreadDetails.assistantMessageTextAtom(detailRef, itemId)
       : EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM,
   );
-  const renderedText = liveText ?? message.text;
+  const fullText = liveText ?? message.text;
+  // The `[OPTIONS:]` marker renders as composer chips, not as body text.
+  const renderedText = message.streaming
+    ? fullText
+    : (parseAssistantOptions(fullText)?.body ?? fullText);
   if (renderedText.trim().length === 0 && attachments.length === 0) {
     return null;
   }
