@@ -175,24 +175,30 @@ const executeForkRequest = Effect.fnUntraced(function* <Client, A, E, R>(
             cause: input.prepared.target._tag,
           });
         }
-        const current = yield* remote.value
-          .authorizeDpopHttp({
-            expectedEnvironmentId: input.prepared.environmentId,
-            ...(rejectedAccessToken === undefined ? {} : { rejectedAccessToken }),
-          })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new RemoteEnvironmentAuthFetchError({
-                  message: "Could not authorize the environment request.",
-                  cause,
-                }),
-            ),
-          );
-        if (input.prepared.target._tag === "RelayConnectionTarget") {
-          httpBaseUrl = current.httpBaseUrl;
+        const authFetchError = (cause: unknown) =>
+          new RemoteEnvironmentAuthFetchError({
+            message: "Could not authorize the environment request.",
+            cause,
+          });
+        // Same split as executeEnvironmentRequest: a direct link renews its own
+        // token; only a T3 Connect link goes through the cloud session.
+        const direct = authorization.directConnection;
+        if (direct !== undefined) {
+          authorization = yield* remote.value
+            .authorizeDirectDpopHttp(direct, rejectedAccessToken)
+            .pipe(Effect.mapError(authFetchError));
+        } else {
+          const current = yield* remote.value
+            .authorizeDpopHttp({
+              expectedEnvironmentId: input.prepared.environmentId,
+              ...(rejectedAccessToken === undefined ? {} : { rejectedAccessToken }),
+            })
+            .pipe(Effect.mapError(authFetchError));
+          if (input.prepared.target._tag === "RelayConnectionTarget") {
+            httpBaseUrl = current.httpBaseUrl;
+          }
+          authorization = current.httpAuthorization;
         }
-        authorization = current.httpAuthorization;
       }
 
       const requestUrl = input.url(httpBaseUrl);
@@ -216,7 +222,10 @@ const executeForkRequest = Effect.fnUntraced(function* <Client, A, E, R>(
           authorization?._tag === "Dpop" &&
           rejectedAccessToken === undefined &&
           result.failure._tag === "EnvironmentAuthInvalidError" &&
-          result.failure.reason === "invalid_credential"
+          result.failure.reason === "invalid_credential" &&
+          (authorization.directConnection === undefined ||
+            (result.failure.credentialFailureReason !== "session_revoked" &&
+              result.failure.dpopFailureReason === undefined))
         ) {
           rejectedAccessToken = authorization.accessToken;
           continue;
