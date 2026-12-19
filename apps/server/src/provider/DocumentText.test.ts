@@ -67,6 +67,32 @@ function buildZip(parts: Readonly<Record<string, string>>): {
 }
 
 describe("DocumentText", () => {
+  it.effect("preserves Word Symbol characters in attachment text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const path = NodePath.join(config.attachmentsDir, "symbols.docx");
+      const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+      const { local, central, end } = buildZip({
+        "word/document.xml":
+          `<d:document xmlns:d="${ns}" xmlns:s="${ns}" xmlns:x="urn:other"><d:body><d:p><d:r>` +
+          '<d:sym s:font="Symbol" s:char="F061"/><d:t> = 5</d:t><d:sym s:font="Symbol" s:char="00b1" x:char="F062"/><d:t>2</d:t><d:sym s:font="Symbol" s:char="F0E2"/>' +
+          '<d:sym s:font="Wingdings" s:char="F061"/><d:sym s:font="Symbol" s:char="F081"/>' +
+          '<x:sym s:font="Symbol" s:char="F062"/><d:sym x:font="Symbol" s:char="F062"/>' +
+          '</d:r><d:r><d:rPr><d:vanish/></d:rPr><d:sym s:font="Symbol" s:char="F062"/></d:r></d:p></d:body></d:document>',
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const stale = path + "-v26.txt";
+      NodeFS.writeFileSync(stale, "= 52");
+      const expected = "α = 5±2®";
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
+      const sidecar = yield* documents.ensure(path);
+      expect(sidecar).toBe(path + "-v28.txt");
+      expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
+      expect(attachmentStoragePaths(path)).toContain(stale);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "keeps SVG illustration labels separate in extracted EPUB text and replaces stale sidecars",
     () =>
@@ -100,8 +126,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v17.txt");
-        expect(NodeFS.readFileSync(path + "-v17.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v22.txt");
+        expect(NodeFS.readFileSync(path + "-v22.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -257,6 +283,16 @@ describe("DocumentText", () => {
           "Привет é Москва",
         ],
         [
+          "dos-us",
+          String.raw`{\rtf1\pc R\'82sum\'82 10\'9b {\ansicpg850 \'9b} \'9b}`,
+          "Résumé 10¢ ø ¢",
+        ],
+        [
+          "dos-multilingual",
+          String.raw`{\rtf1\pca R\'82sum\'82 10\'9b {\ansicpg437 \'9b} \'9b}`,
+          "Résumé 10ø ¢ ø",
+        ],
+        [
           "tables",
           String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Granny\tab Smith\par\pard\intbl apples\cell 3\cell\row\pard Total\tab 3\par}`,
           "Stock\nItem\tQty\t\nGranny Smith apples\t3\t\nTotal\t3",
@@ -301,6 +337,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(path, source);
         // Text cached before raised digits were kept is extracted again.
         if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v8.txt", "Area 106 m");
+        if (name === "dos-us") NodeFS.writeFileSync(path + "-v9.txt", "R‚sum‚ 10›");
         expect(yield* Effect.promise(() => extractDocumentText(path, ".rtf"))).toBe(expected);
         expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
         expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(expected);
@@ -392,7 +429,7 @@ describe("DocumentText", () => {
         JSON.stringify({ cells: [{ cell_type: "code", source: "build()", outputs }] }),
       );
       const previous = path + "-v4.txt";
-      const current = path + "-v5.txt";
+      const current = extractedTextPath(path);
       NodeFS.writeFileSync(previous, " qBuild passed\n qReport ready\n");
       const expected =
         "Output:\nBuild passed\nReport ready\nValueError: bad value\nCheck input\nExisting green text";
@@ -550,6 +587,10 @@ describe("DocumentText", () => {
       const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
       const group = (base: string, properties = "") =>
         `<eq:groupChr>${properties}<eq:e>${mathRun(base)}</eq:e></eq:groupChr>`;
+      const derivative = (base: string) =>
+        `<eq:sSup><eq:e>${base}</eq:e><eq:sup>${mathRun("′")}</eq:sup></eq:sSup>`;
+      const square = (base: string) =>
+        `<eq:sSup><eq:e>${mathRun(base)}</eq:e><eq:sup>${mathRun("2")}</eq:sup></eq:sSup>`;
       // The shape Pandoc emits for an annotated overbrace.
       const annotated = `<eq:limUpp><eq:e>${group("x+y", '<eq:groupChrPr><eq:chr eq:val="⏞"/><eq:pos eq:val="top"/><eq:vertJc eq:val="bot"/></eq:groupChrPr>')}</eq:e><eq:lim>${mathRun("sum")}</eq:lim></eq:limUpp>`;
       const cases = [
@@ -561,8 +602,26 @@ describe("DocumentText", () => {
         ],
         [group("q", "<eq:groupChrPr><eq:chr/></eq:groupChrPr>"), "q"],
         [
-          "<eq:sSup><eq:e><eq:r><eq:t>y</eq:t></eq:r></eq:e><eq:sup><eq:r><eq:t>2</eq:t></eq:r></eq:sup></eq:sSup>",
-          "y^2",
+          derivative(
+            `<eq:f><eq:num>${mathRun("a")}</eq:num><eq:den>${mathRun("b")}</eq:den></eq:f>`,
+          ),
+          "(a/b)′",
+        ],
+        [derivative(mathRun("(a)+(b)")), "((a)+(b))′"],
+        [derivative(mathRun("(a+b)")), "(a+b)′"],
+        [derivative(mathRun("f")), "f′"],
+        [square("y"), "y^2"],
+        [mathRun("(a+b") + square(")"), "(a+b)^2"],
+        [mathRun("|x") + square("|"), "|x|^2"],
+        [square("[a+b]"), "[a+b]^2"],
+        [square("(a)+(b)"), "((a)+(b))^2"],
+        [square("[0,1)"), "([0,1))^2"],
+        [square("(x∈[0,1))"), "(x∈[0,1))^2"],
+        [derivative(mathRun("[0,1)∪(2,3]")), "([0,1)∪(2,3])′"],
+        [derivative(mathRun("{x|x∈[0,1)}")), "{x|x∈[0,1)}′"],
+        [
+          `<eq:sSub><eq:e><eq:d><eq:dPr><eq:begChr eq:val="["/><eq:endChr eq:val="]"/></eq:dPr><eq:e>${mathRun("a+b")}</eq:e></eq:d></eq:e><eq:sub>${mathRun("i")}</eq:sub></eq:sSub>`,
+          "[a+b]_i",
         ],
       ] as const;
       for (const extension of [".docx", ".pptx"] as const) {
@@ -586,11 +645,11 @@ describe("DocumentText", () => {
               },
         );
         NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-        const stale = path + (word ? "-v21.txt" : "-v20.txt");
-        NodeFS.writeFileSync(stale, "(x+y)^sum");
+        const stale = path + (word ? "-v27.txt" : "-v23.txt");
+        NodeFS.writeFileSync(stale, "([a+b])^2");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v22.txt" : "-v21.txt");
+        const current = path + (word ? "-v28.txt" : "-v24.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -647,9 +706,26 @@ describe("DocumentText", () => {
         {
           ext: "docx",
           parts: {
+            "word/numbering.xml":
+              '<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+              '<w:abstractNum w:abstractNumId="7"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="☐"/></w:lvl></w:abstractNum>' +
+              '<w:num w:numId="1"><w:abstractNumId w:val="7"/></w:num>' +
+              '<w:num w:numId="2"><w:abstractNumId w:val="7"/><w:lvlOverride w:ilvl="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="☒"/></w:lvl></w:lvlOverride></w:num>' +
+              "</w:numbering>",
+            "word/_rels/document.xml.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/></Relationships>',
+            "word/footnotes.xml":
+              '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="1"><w:p><w:r><w:t>Archive draft.</w:t></w:r></w:p><w:p><w:r>' +
+              picture('<wp:docPr descr="North pier: 12 m"/>') +
+              '</w:r></w:p></w:footnote><w:footnote w:id="2"><w:p><w:r>' +
+              picture('<wp:docPr descr="South pier: 8 m"/>') +
+              "</w:r></w:p></w:footnote></w:footnotes>",
             "word/document.xml":
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wps="urn:wps" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
               '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Report &amp; totals</w:t></w:r></w:p>' +
+              '<w:p><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:t>Review</w:t></w:r></w:p>' +
+              '<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Publish</w:t></w:r></w:p>' +
+              '<w:p><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>' +
               "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>34</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
               "<w:p><w:r><w:t>Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins></w:p>" +
               "<w:p><w:r><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>Callout box</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
@@ -700,6 +776,8 @@ describe("DocumentText", () => {
           },
           expected: [
             "## Report & totals",
+            "☒ Review\n☐ Publish",
+            "☒ [Note: Archive draft.\nNorth pier: 12 m][Note: South pier: 8 m]",
             "North\t12 34",
             "Fee $700",
             "Callout box",
@@ -831,12 +909,12 @@ describe("DocumentText", () => {
             "Object 1/content.xml":
               '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><mrow><mi>E</mi><mo stretchy="false">=</mo><mi>m</mi></mrow><msup><mi>c</mi><mn>2</mn></msup></mrow><annotation encoding="StarMath 5.0">E = m {c} ^ {2}</annotation></semantics></math>',
             "Object 2/content.xml":
-              '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi></mrow></semantics></math>',
+              '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mrow><mo stretchy="true">[</mo><mi>x</mi><mo stretchy="true">]</mo></mrow><mi>i</mi></msub></semantics></math>',
           },
           expected: [
             "Fee $700[1: Includes freight.]",
             "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m\nlog₂16 = 4; H₂O; Ca²⁺",
-            "Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after.\nEnergy is E=m c^2 here.\nLet x be real, x too.\nCost[2: x]",
+            "Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after.\nEnergy is E=m c^2 here.\nLet [x]_i be real, [x]_i too.\nCost[2: [x]_i]",
           ],
           absent: ["$500", "Reviewer note", "StarMath", "{c}"],
         },
@@ -865,14 +943,18 @@ describe("DocumentText", () => {
               '<draw:custom-shape><text:p><loext:page-name xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0">&lt;slide-name&gt;</loext:page-name> / <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p><text:p>10<text:span text:style-name="T1">6</text:span> vs 106 users, 10<text:span text:style-name="T1">−3</text:span> s</text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Draft" ooo:display="none"><text:p>Hidden draft</text:p></draw:custom-shape>' +
+              // Impress saves an inserted formula as an object frame; its MathML is in its own folder.
+              '<draw:frame xmlns:xlink="http://www.w3.org/1999/xlink"><draw:object xlink:href="./Object 1" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"><loext:p xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"/></draw:object><draw:image xlink:href="./ObjectReplacements/Object 1" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>' +
               '<presentation:notes><draw:frame presentation:class="notes"><draw:text-box><text:p>Speaker notes</text:p></draw:text-box></draw:frame></presentation:notes>' +
               '</draw:page><draw:page draw:name="page2"><text:p><text:page-name>&lt;slide-name&gt;</text:page-name> / <text:page-name>Cached title</text:page-name></text:p></draw:page></office:presentation></office:body></office:document-content>',
+            "Object 1/content.xml":
+              '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mrow><mi>E</mi><mo stretchy="false">=</mo><mi>m</mi></mrow><msup><mi>c</mi><mn>2</mn></msup></mrow><annotation encoding="StarMath 5.0">E = m c^2</annotation></semantics></math>',
           },
           expected: [
-            "## Slide 1\nQ4 & Results / 1\nVisible slide text\n10⁶ vs 106 users, 10⁻³ s\n\nNotes:\nSpeaker notes",
+            "## Slide 1\nQ4 & Results / 1\nVisible slide text\n10⁶ vs 106 users, 10⁻³ s\nE=m c^2\n\nNotes:\nSpeaker notes",
             "## Slide 2\nSlide 2 / Cached title",
           ],
-          absent: ["Hidden draft"],
+          absent: ["Hidden draft", "StarMath"],
         },
         {
           ext: "epub",
@@ -898,6 +980,15 @@ describe("DocumentText", () => {
               "<mtd><mtext>A, </mtext><mtable><mtr><mtd><mtext>1, 2</mtext></mtd>" +
               "<mtd><mn>3</mn></mtd></mtr></mtable></mtd></mtr></mtable></math></td></tr></table>" +
               '<p>Changes: <math xmlns="http://www.w3.org/1998/Math/MathML"><mphantom><mo>−</mo></mphantom><mn>42</mn><mo>,</mo><mo>−</mo><mn>42</mn><mphantom><mn>0</mn></mphantom><mn>7</mn></math>.</p>' +
+              '<p>Rows: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+              '<mn>1</mn><mspace width="1.0em"/><mn>23</mn><mo>≠</mo>' +
+              '<mn>12</mn><mspace width="thinmathspace"/><mn>3</mn><mo>≠</mo>' +
+              '<mn>1</mn><mspace width="1vw"/><mn>.5</mn><mo>≠</mo>' +
+              '<mn>1.</mn><mspace width="1em"/><mn>5</mn><mo>≠</mo>' +
+              '<mn>1</mn><mspace width="0em"/><mn>2</mn><mspace width="-0.167em"/><mn>3</mn></math>.</p>' +
+              '<p>Derivatives: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+              "<msup><mfrac><mi>a</mi><mi>b</mi></mfrac><mo>′</mo></msup><mo>,</mo>" +
+              "<msup><mrow><mo>(</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo>)</mo></mrow><mo>′</mo></msup></math>.</p>" +
               '<p>Padded scripts: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
               "<msubsup><mi>x</mi><mphantom><mn>1</mn></mphantom><mn>2</mn></msubsup><mo>+</mo>" +
               "<msubsup><mi>x</mi><mi>i</mi><mphantom><mn>2</mn></mphantom></msubsup><mo>+</mo>" +
@@ -925,6 +1016,17 @@ describe("DocumentText", () => {
               '<msup><mrow><mi mathvariant="normal">sin</mi><mo>&#8289;</mo></mrow><mn>2</mn></msup><mi>x</mi></math>.</p>' +
               '<p>Terms: <math xmlns="http://www.w3.org/1998/Math/MathML"><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup><mo>+</mo><msub><mi>x</mi><msup><mi>i</mi><mn>2</mn></msup></msub></math>.</p>' +
               '<p>Isotope: <math xmlns="http://www.w3.org/1998/Math/MathML"><mmultiscripts><mrow><mi mathvariant="normal">C</mi></mrow><mprescripts/><mn>6</mn><mn>14</mn></mmultiscripts></math>, sum <math xmlns="http://www.w3.org/1998/Math/MathML"><mmultiscripts><mo>∑</mo><mprescripts/><mi>b</mi><mi>a</mi></mmultiscripts></math>, tensor <math xmlns="http://www.w3.org/1998/Math/MathML"><mmultiscripts><mi>R</mi><mi>i</mi><none/><none/><mi>j</mi></mmultiscripts></math>.</p>' +
+              '<p>Fenced: <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>2</mn><mfenced><mrow><mn>3</mn><mo>+</mo><mn>4</mn></mrow></mfenced>' +
+              '<mo>,</mo><mfenced open="[" close=")" separators=";"><mn>0</mn><mn>1</mn></mfenced><mo>,</mo>' +
+              "<msup><mfenced><mrow><mi>x</mi><mo>+</mo><mn>1</mn></mrow></mfenced><mn>2</mn></msup></math> vs 23+4.</p>" +
+              // Pandoc writes \left( ... \right) as an mrow between stretchy operators.
+              '<p>Stretchy: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+              '<msup><mrow><mo stretchy="true" form="prefix">(</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo stretchy="true" form="postfix">)</mo></mrow><mn>2</mn></msup><mo>,</mo>' +
+              '<msub><mrow><mo stretchy="true" form="prefix">[</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo stretchy="true" form="postfix">]</mo></mrow><mi>i</mi></msub><mo>,</mo>' +
+              "<msup><mrow><mo>(</mo><mi>a</mi><mo>)</mo><mo>+</mo><mo>(</mo><mi>b</mi><mo>)</mo></mrow><mn>2</mn></msup><mo>,</mo>" +
+              "<msup><mrow><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow><mn>2</mn></msup><mo>,</mo>" +
+              "<msup><mrow><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo><mo>∪</mo><mo>(</mo><mn>2</mn><mo>,</mo><mn>3</mn><mo>]</mo></mrow><mn>2</mn></msup><mo>,</mo>" +
+              "<msup><mrow><mo>{</mo><mi>x</mi><mo>|</mo><mi>x</mi><mo>∈</mo><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo><mo>}</mo></mrow><mo>′</mo></msup></math>.</p>" +
               "</body></html>",
             "OEBPS/a.xhtml":
               '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p>' +
@@ -948,6 +1050,8 @@ describe("DocumentText", () => {
             "10⁶ vs 106, 10⁻³, log₂16 = 4, Ca²⁺",
             'A = (1, 2; [empty], 3)\t1 2, "1, 2"; """1, 2""", "A, (""1, 2"", 3)"',
             "Changes: 42,−42 7.",
+            "Rows: 1 23≠12 3≠1 .5≠1. 5≠123.",
+            "Derivatives: (a/b)′,(a+b)′.",
             "Padded scripts: x^2+x_i+f′.",
             "Capacity: 2^10 values.",
             "Scale: 2^(1/2) x.",
@@ -959,6 +1063,8 @@ describe("DocumentText", () => {
             "Functions: log\u2061_2 n+sin\u2061^2 x.",
             "Terms: x_i^2+x_(i^2).",
             "Isotope: {}_6^14 C, sum {}_b^a ∑, tensor R_i^j.",
+            "Fenced: 2(3+4),[0;1),(x+1)^2 vs 23+4.",
+            "Stretchy: (a+b)^2,[a+b]_i,((a)+(b))^2,([0,1))^2,([0,1)∪(2,3])^2,{x|x∈[0,1)}′.",
             "## Chapter 2",
             'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
             '"1; 2"\t"[empty]"; 1\t23; 4\t[empty]',
@@ -995,6 +1101,8 @@ describe("DocumentText", () => {
         if (!verifiedViaWorker.has(item.ext)) {
           verifiedViaWorker.add(item.ext);
           if (item.ext === "docx") {
+            NodeFS.writeFileSync(path + "-v25.txt", "a/b′");
+            NodeFS.writeFileSync(path + "-v27.txt", "([a+b])^2");
             NodeFS.writeFileSync(path + ".txt", "Openfirst.");
             NodeFS.writeFileSync(path + "-v2.txt", "Yield 12");
             NodeFS.writeFileSync(path + "-v3.txt", "23 1/2");
@@ -1015,8 +1123,12 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v18.txt", "x vs x vs y");
             NodeFS.writeFileSync(path + "-v19.txt", "sinx vs sinx");
             NodeFS.writeFileSync(path + "-v21.txt", "H2O vs H₂O");
+            NodeFS.writeFileSync(path + "-v23.txt", "Review\nPublish");
+            NodeFS.writeFileSync(path + "-v24.txt", "The note lost its chart.");
           }
           if (item.ext === "odt") {
+            NodeFS.writeFileSync(path + "-v9.txt", "a/b′");
+            NodeFS.writeFileSync(path + "-v10.txt", "Let ([x])_i be real");
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
             NodeFS.writeFileSync(path + "-v2.txt", "Revenue100200");
             NodeFS.writeFileSync(path + "-v3.txt", "log216 = 4; H2O");
@@ -1024,11 +1136,15 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v5.txt", "Report\n\nchart.png");
             NodeFS.writeFileSync(path + "-v6.txt", "Energy is  here.");
             NodeFS.writeFileSync(path + "-v7.txt", "Integral: ∫^¯.");
+            NodeFS.writeFileSync(path + "-v8.txt", "Rows: 123≠123≠1.5≠1.5≠123.");
           }
           if (item.ext === "odp") {
+            NodeFS.writeFileSync(path + "-v5.txt", "a/b′");
+            NodeFS.writeFileSync(path + "-v6.txt", "((a+b))^2");
             NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
             NodeFS.writeFileSync(path + "-v2.txt", "106 vs 106 users");
             NodeFS.writeFileSync(path + "-v3.txt", "Slide text\n\nphoto.png");
+            NodeFS.writeFileSync(path + "-v4.txt", "Visible slide text\n10⁶ vs 106 users");
           }
           if (item.ext === "xlsx" || item.ext === "ods")
             NodeFS.writeFileSync(path + ".txt", "Stale text");
@@ -1041,6 +1157,8 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v3.txt", "Sheet text\n\nchart.png");
           }
           if (item.ext === "pptx") {
+            NodeFS.writeFileSync(path + "-v22.txt", "a/b′");
+            NodeFS.writeFileSync(path + "-v23.txt", "([a+b])^2");
             NodeFS.writeFileSync(path + ".txt", "106 vs 106 requests");
             NodeFS.writeFileSync(path + "-v2.txt", "10−3 vs 10−3");
             NodeFS.writeFileSync(path + "-v3.txt", "3125");
@@ -1061,6 +1179,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v18.txt", "expx+y vs sincosx");
           }
           if (item.ext === "epub") {
+            NodeFS.writeFileSync(path + "-v19.txt", "a/b′");
             NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
             NodeFS.writeFileSync(path + "-v2.txt", "Use 12 cup per batch.");
             NodeFS.writeFileSync(path + "-v3.txt", "Capacity: 210 values.");
@@ -1075,16 +1194,20 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v13.txt", "Stock: 121; Remaining: 452.");
             NodeFS.writeFileSync(path + "-v14.txt", "Isotope: 6 14 C.");
             NodeFS.writeFileSync(path + "-v16.txt", "Series: ∑_(i=1)^234 i+∏_k x→+∫^¯+∫¯+∫0¯.");
+            NodeFS.writeFileSync(path + "-v17.txt", "Rows: 123≠123≠1.5≠1.5≠123.");
+            NodeFS.writeFileSync(path + "-v18.txt", "Series: ∑_(i=1)^234 i+∏_k x→+∫^¯+∫¯+∫0¯+.");
+            NodeFS.writeFileSync(path + "-v20.txt", "Fenced: 23+4,01,(x+1)^2 vs 23+4.");
+            NodeFS.writeFileSync(path + "-v21.txt", "Stretchy: ((a+b))^2,([a+b])_i.");
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v8.txt"
+              ? path + "-v11.txt"
               : item.ext === "docx"
-                ? path + "-v22.txt"
+                ? path + "-v28.txt"
                 : item.ext === "pptx"
-                  ? path + "-v21.txt"
+                  ? path + "-v24.txt"
                   : item.ext === "epub"
-                    ? path + "-v17.txt"
+                    ? path + "-v22.txt"
                     : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
@@ -1204,6 +1327,33 @@ describe("DocumentText", () => {
       expect(extracted).toContain("/orders returns the current customer’s orders");
       expect(extracted).toContain("See the revised wiring diagram in diagrams/flow.png");
       expect(extracted).not.toContain("photo.png");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps task list checkboxes in EPUB text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "tasks.epub");
+      // Pandoc writes a Markdown task list as checkbox inputs, which the book shows ticked or not.
+      const { local, central, end } = buildZip({
+        mimetype: "application/epub+zip",
+        "META-INF/container.xml":
+          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="EPUB/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+        "EPUB/content.opf":
+          '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">' +
+          '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">tasks</dc:identifier><dc:title>Tasks</dc:title><dc:language>en</dc:language></metadata>' +
+          '<manifest><item id="ch" href="text/ch001.xhtml" media-type="application/xhtml+xml"/></manifest>' +
+          '<spine><itemref idref="ch"/></spine></package>',
+        "EPUB/text/ch001.xhtml":
+          '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Tasks</title></head><body>' +
+          '<ul class="task-list"><li><label><input type="checkbox" />Book the venue</label></li>' +
+          '<li><label><input type="checkbox" checked="" />Send invites</label></li></ul>' +
+          '<p>Agree <input type="text" value="x" /> and <input type="radio" /><input type="checkbox" style="visibility: hidden" /> stay as before.</p></body></html>',
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".epub"))).toBe(
+        "## Chapter 1\n☐ Book the venue\n☒ Send invites\nAgree  and  stay as before.",
+      );
     }).pipe(Effect.provide(layer)),
   );
 });
