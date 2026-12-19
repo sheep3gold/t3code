@@ -46,10 +46,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   );
   const text = liveText ?? row.message.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
-  const messageText =
-    !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
-      ? gt`(empty response)`
-      : text;
+  const emptyResponse = !row.message.streaming && text.trim().length === 0;
+  const messageText = emptyResponse && !row.suppressEmptyResponse ? gt`(empty response)` : text;
   // The marker line is stripped from the body; the chips render above the
   // composer. Not parsed while streaming: a half-emitted marker would jump.
   const parsedOptions = row.message.streaming ? null : parseAssistantOptions(messageText);
@@ -79,6 +77,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           >
             <ChatMarkdown
               text={messageBody}
+              // Adding offsets only at completion replaces static list HTML and clears selections.
+              speechOffsets={ctx.readAloudEnabled && !emptyResponse}
               renderInsights
               previewMarkdownFences
               cwd={ctx.markdownCwd}
