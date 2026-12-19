@@ -16,9 +16,13 @@ import { relayDatabaseMode } from "./dbConfig.ts";
 // instead of provisioning the shared PlanetScale cluster.
 export const externalDatabaseUrl = process.env.RELAY_DATABASE_URL?.trim();
 
-export function externalHyperdriveOrigin(urlText: string): Cloudflare.Hyperdrive.PublicOrigin {
+export function externalHyperdriveOrigin(urlText: string): Cloudflare.Hyperdrive.Origin {
   const url = new URL(urlText);
-  return {
+  // An origin fronted by Cloudflare Access (e.g. a database tunneled from a self-hosted
+  // server) needs its service token, or every Hyperdrive connection is rejected.
+  const accessClientId = process.env.RELAY_HYPERDRIVE_ACCESS_CLIENT_ID?.trim();
+  const accessClientSecret = process.env.RELAY_HYPERDRIVE_ACCESS_CLIENT_SECRET?.trim();
+  const base: Cloudflare.Hyperdrive.PublicOrigin = {
     scheme: "postgres",
     host: url.hostname,
     ...(url.port ? { port: Number(url.port) } : {}),
@@ -26,6 +30,14 @@ export function externalHyperdriveOrigin(urlText: string): Cloudflare.Hyperdrive
     user: decodeURIComponent(url.username),
     password: Redacted.make(decodeURIComponent(url.password)),
   };
+  if (accessClientId && accessClientSecret) {
+    return {
+      ...base,
+      accessClientId: Redacted.make(accessClientId),
+      accessClientSecret: Redacted.make(accessClientSecret),
+    };
+  }
+  return base;
 }
 
 export class RelayDb extends Context.Service<
