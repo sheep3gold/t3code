@@ -31,6 +31,13 @@ export type SettledThreadTimestampInput = Pick<
   "settledAt" | "latestUserMessageAt" | "latestRun" | "updatedAt"
 >;
 
+// Callers that list threads without the settlement stamp fall back to `updatedAt`.
+type ThreadActivityTimestampInput = Pick<
+  EnvironmentThreadShell,
+  "latestUserMessageAt" | "latestRun" | "updatedAt"
+> &
+  Partial<Pick<EnvironmentThreadShell, "settledAt">>;
+
 /** Settled rows show and sort by the thread's last session, not by when it
     was settled: settling is often done in bulk, which would stamp a batch of
     old threads with the same recent time. settledAt only covers threads
@@ -41,12 +48,7 @@ function maxTimestampMs(current: number, iso: string | null | undefined): number
   return parsed !== null && parsed > current ? parsed : current;
 }
 
-function resolveThreadActivityTimestampMs(
-  thread: Pick<
-    EnvironmentThreadShell,
-    "settledAt" | "latestUserMessageAt" | "latestRun" | "updatedAt"
-  >,
-): number {
+function resolveThreadActivityTimestampMs(thread: ThreadActivityTimestampInput): number {
   let latestMs = maxTimestampMs(Number.NEGATIVE_INFINITY, thread.latestUserMessageAt);
   const run = thread.latestRun;
   if (run != null) {
@@ -66,10 +68,7 @@ export function resolveSettledThreadTimestamp(thread: SettledThreadTimestampInpu
 }
 
 export function resolveThreadActivityTimestamp(
-  thread: Pick<
-    EnvironmentThreadShell,
-    "settledAt" | "latestUserMessageAt" | "latestRun" | "updatedAt"
-  >,
+  thread: ThreadActivityTimestampInput,
 ): string | null {
   let latest: string | null = null;
   let latestMs = Number.NEGATIVE_INFINITY;
