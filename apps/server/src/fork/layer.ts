@@ -10,6 +10,7 @@ import * as ThreadLedgerRepository from "./ledger/ThreadLedger.ts";
 import * as AgentMemories from "./memory/AgentMemories.ts";
 import { startMemorySync } from "./memory/MemorySync.ts";
 import { startFailedRunAutoRetry } from "./retry/FailedRunAutoRetry.ts";
+import { startThreadRetention } from "./retention/ThreadRetention.ts";
 import * as ThreadScheduleRunner from "./schedules/ThreadScheduleToolkit.ts";
 import * as ThreadWorkflowRunner from "./workflows/ThreadWorkflowToolkit.ts";
 import * as ForkTurnContext from "./turnContext/ForkTurnContext.ts";
@@ -31,6 +32,7 @@ export const layerForkBackground = Layer.effectDiscard(
   Effect.gen(function* () {
     yield* startMemorySync;
     yield* startFailedRunAutoRetry;
+    yield* startThreadRetention;
     yield* ThreadScheduleRunner.startThreadScheduleRunner;
     yield* ThreadWorkflowRunner.startThreadWorkflowRunner;
   }),
