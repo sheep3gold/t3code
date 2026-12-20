@@ -3,6 +3,7 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as ProcessRunner from "../processRunner.ts";
 import * as ArtifactRepository from "./artifacts/Artifacts.ts";
 import * as ThreadScheduleRepository from "./schedules/ThreadSchedules.ts";
 import * as ThreadWorkflowRepository from "./workflows/ThreadWorkflows.ts";
@@ -36,4 +37,4 @@ export const layerForkBackground = Layer.effectDiscard(
     yield* ThreadScheduleRunner.startThreadScheduleRunner;
     yield* ThreadWorkflowRunner.startThreadWorkflowRunner;
   }),
-);
+).pipe(Layer.provide(ProcessRunner.layer));
