@@ -15,8 +15,7 @@ import { forkParked } from "../../serverActivation.ts";
 
 const CONFIG_FILE = "thread-retention.json";
 const REPORT_FILE = "thread-retention-report.json";
-const RUN_HOUR = 4;
-const RUN_MINUTE = 30;
+const DEFAULT_RUN_AT = "23:30";
 const STARTUP_REPORT_DELAY = Duration.minutes(10);
 const MAX_DELETES_PER_RUN = 500;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -24,6 +23,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const RetentionConfig = Schema.Struct({
   inactiveDays: Schema.Int,
   mode: Schema.Literals(["report", "delete"]),
+  /** Local time of the nightly run, "HH:MM". */
+  runAt: Schema.optional(Schema.String),
 });
 type RetentionConfig = typeof RetentionConfig.Type;
 const decodeConfig = Schema.decodeUnknownEffect(Schema.fromJsonString(RetentionConfig));
@@ -118,12 +119,13 @@ export function deletionRoots(candidates: ReadonlyArray<RetentionCandidate>) {
   );
 }
 
-/** Milliseconds until the next RUN_HOUR:RUN_MINUTE in the server's local time. */
-export function msUntilNextRun(nowMs: number): number {
+/** Milliseconds until the next `runAt` ("HH:MM") in the server's local time. */
+export function msUntilNextRun(nowMs: number, runAt: string): number {
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(runAt) ?? /^(\d+):(\d+)$/.exec(DEFAULT_RUN_AT);
   const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
   const today = DateTime.setParts(now, {
-    hour: RUN_HOUR,
-    minute: RUN_MINUTE,
+    hour: Number(match?.[1]),
+    minute: Number(match?.[2]),
     second: 0,
     millisecond: 0,
   });
@@ -133,10 +135,10 @@ export function msUntilNextRun(nowMs: number): number {
 
 /**
  * Fork: deletes threads with no activity for `inactiveDays`, configured by
- * `<baseDir>/thread-retention.json`. Without that file nothing runs. In "report" mode, and on the
- * report run after startup, it only writes the candidate list to `<baseDir>/thread-retention-report.json`.
- */
-export const startThreadRetention = Effect.gen(function* () {
+ * `<baseDir>/thread-retention.json`; runs nightly at its `runAt` (default 23:30). Without that
+ * file nothing runs. In "report" mode, and on the report run after startup, it only writes the
+ * candidate list to `<baseDir>/thread-retention-report.json`.
+ */ export const startThreadRetention = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const sql = yield* SqlClient.SqlClient;
   const fs = yield* FileSystem.FileSystem;
@@ -199,15 +201,18 @@ export const startThreadRetention = Effect.gen(function* () {
       Effect.catchCause((cause) => Effect.logWarning("thread retention failed", { cause })),
     );
 
+  const untilNextRun = Effect.gen(function* () {
+    const config = yield* readConfig.pipe(Effect.orElseSucceed(() => null));
+    const nowMs = yield* Clock.currentTimeMillis;
+    return Duration.millis(msUntilNextRun(nowMs, config?.runAt ?? DEFAULT_RUN_AT));
+  });
+
   yield* forkParked(
     Effect.sleep(STARTUP_REPORT_DELAY).pipe(
       Effect.andThen(guarded("startup")),
       Effect.andThen(
         Effect.forever(
-          Clock.currentTimeMillis.pipe(
-            Effect.flatMap((nowMs) => Effect.sleep(Duration.millis(msUntilNextRun(nowMs)))),
-            Effect.andThen(guarded("nightly")),
-          ),
+          untilNextRun.pipe(Effect.flatMap(Effect.sleep), Effect.andThen(guarded("nightly"))),
         ),
       ),
     ),

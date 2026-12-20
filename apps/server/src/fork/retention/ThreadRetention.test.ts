@@ -70,7 +70,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("ThreadRetention", (i
   );
 });
 
-it("schedules the next run at 04:30 local time", () => {
+it("schedules the next run at the configured local time", () => {
   const local = (hour: number) =>
     DateTime.toEpochMillis(
       DateTime.makeZonedUnsafe(
@@ -78,6 +78,8 @@ it("schedules the next run at 04:30 local time", () => {
         { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
       ),
     );
-  assert.equal(msUntilNextRun(local(3)), 90 * 60 * 1000);
-  assert.equal(msUntilNextRun(local(5)), 23.5 * 60 * 60 * 1000);
+  assert.equal(msUntilNextRun(local(23), "23:30"), 30 * 60 * 1000);
+  assert.equal(msUntilNextRun(local(3), "04:30"), 90 * 60 * 1000);
+  assert.equal(msUntilNextRun(local(5), "04:30"), 23.5 * 60 * 60 * 1000);
+  assert.equal(msUntilNextRun(local(23), "bogus"), 30 * 60 * 1000);
 });
