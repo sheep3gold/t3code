@@ -12177,6 +12177,13 @@
   "3d4be11b053efa4a": ["Route ", ["position"], " von ", ["count"]],
   "ebecc712208e02ad": [["address"], " · automatisch gefunden"],
   "369d06ab8037283f": "Gilt für die als „In Verwendung“ markierte Route. Andere Routen können andere Berechtigungen haben und wurden nicht geprüft.",
+  "d4338145dd10dc12": "Remote and keyboard test",
+  "024baf66cbd6cad0": "While this is on, keys from a Bluetooth remote or keyboard are listed here and do nothing else. iOS keeps volume and media keys, so those may not appear.",
+  "0ced0fb0a9d3a955": "Show pressed keys",
+  "a9ec0a29782a9e2e": "Holding",
+  "9365c746c67056c8": ["Cancelled after ", ["duration"], " ms"],
+  "8e0f52012982666f": ["Released after ", ["duration"], " ms"],
+  "ffd3cdd328e21c9d": "Copy",
   "27466aeeff56956a": [["environment"], " aktualisieren?"],
   "c3e3275eb18a9258": [
     ["product"],
