@@ -30,8 +30,9 @@ export function withPreviousProviderTurnUsage(
   };
 }
 
-type TimelineRun = Pick<OrchestrationV2Run, "id" | "status"> &
-  Partial<Pick<OrchestrationV2Run, "startedAt">>;
+type TimelineRun = Pick<OrchestrationV2Run, "id" | "status"> & {
+  readonly startedAt?: OrchestrationV2Run["startedAt"] | string;
+};
 type TimelineRunAttempt = Pick<OrchestrationV2RunAttempt, "runId" | "rootNodeId" | "status">;
 type TimelineTurnItem = Pick<OrchestrationV2TurnItem, "type" | "runId" | "nodeId"> & {
   readonly status?: OrchestrationV2TurnItem["status"];
