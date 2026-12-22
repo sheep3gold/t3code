@@ -52,10 +52,11 @@ import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import {
   EnvironmentAuthInvalidError,
-  EnvironmentScopeRequiredError,
   EnvironmentInternalError,
   OptionalBearerHeaders,
 } from "./environmentHttp.ts";
+// Fork: upstream moved this error out of environmentHttp.ts without re-exporting it.
+import { EnvironmentScopeRequiredError } from "./environmentConnectHttp.ts";
 class TranslationGroup extends HttpApiGroup.make("translate").add(
   HttpApiEndpoint.post("translate", "/api/translate", {
     payload: EnvironmentTranslatePayload,

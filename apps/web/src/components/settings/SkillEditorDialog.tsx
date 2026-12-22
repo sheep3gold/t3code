@@ -88,7 +88,6 @@ export function SkillEditorDialog({
   const canUpsert = useAtomValue(serverEnvironment.skillUpsert.permissionAtom(environmentId));
   const skillRead = useAtomCommand(serverEnvironment.skillRead, { reportFailure: false });
   const skillUpsert = useAtomCommand(serverEnvironment.skillUpsert, { reportFailure: false });
-  const createThread = useAtomCommand(threadEnvironment.create, { reportFailure: false });
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const projects = useProjects();
 
@@ -275,29 +274,8 @@ export function SkillEditorDialog({
     setOptimizing(true);
     const threadId = newThreadId();
     const createdAt = new Date().toISOString();
-    const createResult = await createThread({
-      environmentId,
-      input: {
-        threadId,
-        projectId: project.id,
-        title: `Optimize skill ${nameTrimmed || editingName || ""}`.trim(),
-        modelSelection: { instanceId, model },
-        runtimeMode: "approval-required",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdAt,
-      },
-    });
-    if (createResult._tag === "Failure") {
-      setOptimizing(false);
-      toastManager.add({
-        type: "error",
-        title: m(msg("Optimization failed")),
-        description: m(msg("Could not create the optimization thread.")),
-      });
-      return;
-    }
+    const title = `Optimize skill ${nameTrimmed || editingName || ""}`.trim();
+    const modelSelection = { instanceId, model };
     const turnResult = await startTurn({
       environmentId,
       input: {
@@ -313,9 +291,22 @@ export function SkillEditorDialog({
           }),
           attachments: [],
         },
-        modelSelection: { instanceId, model },
+        modelSelection,
+        titleSeed: title,
         runtimeMode: "approval-required",
         interactionMode: "default",
+        bootstrap: {
+          createThread: {
+            projectId: project.id,
+            title,
+            modelSelection,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdAt,
+          },
+        },
         createdAt: new Date().toISOString(),
       },
     });
