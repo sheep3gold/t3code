@@ -1,8 +1,5 @@
-import type {
-  AcpRegistryProbeModel,
-  ProviderOptionDescriptor,
-  ProviderOptionSelection,
-} from "@t3tools/contracts";
+import type { AcpRegistryProbeModel } from "@t3tools/contracts/acpRegistry";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 
 /**
  * Kimi CLI has no thinking config option over ACP. It doubles every model in

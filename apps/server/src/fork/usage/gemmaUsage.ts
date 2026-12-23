@@ -9,7 +9,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeFSP from "node:fs/promises";
 
-import type { UsageDay } from "@t3tools/contracts";
+import type { UsageDay } from "@t3tools/contracts/usage";
 
 import { dayInZone, shiftDay } from "./usageHistory.ts";
 

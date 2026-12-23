@@ -1,4 +1,4 @@
-import type { EnvironmentThreadSchedule } from "@t3tools/contracts";
+import type { EnvironmentThreadSchedule } from "@t3tools/contracts/environmentHttp";
 import { describe, expect, it } from "vite-plus/test";
 
 import { formatInterval, groupSchedules, resolveScheduleDraft } from "./ScheduleTimelinePage.logic";

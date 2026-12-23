@@ -1,4 +1,4 @@
-import type { EnvironmentThreadSchedule } from "@t3tools/contracts";
+import type { EnvironmentThreadSchedule } from "@t3tools/contracts/environmentHttp";
 import { msg, part, plural } from "gt-react";
 
 import { mSource as m } from "gt-react";

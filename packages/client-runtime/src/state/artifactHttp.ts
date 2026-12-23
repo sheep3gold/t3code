@@ -1,13 +1,14 @@
 // @effect-diagnostics effectFnOpportunity:off -- fork code predates these upstream style rules.
-import type { EnvironmentArtifactKind, ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentArtifactKind } from "@t3tools/contracts/environmentHttp";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import { createEnvironmentCommand, createEnvironmentQueryAtomFamily } from "./runtime.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { type Atom } from "effect/reactivity";
-import { HttpClient } from "effect/http";
+import type * as Atom from "effect/reactivity/Atom";
+import * as HttpClient from "effect/http/HttpClient";
 
 import { RemoteEnvironmentAuthorization } from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";

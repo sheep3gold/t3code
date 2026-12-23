@@ -1,10 +1,9 @@
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useAtomValue } from "@effect/atom-react";
-import { Cause, Option } from "effect";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import { msg, T, useGT, Var } from "gt-react";
 import { ChevronRightIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";

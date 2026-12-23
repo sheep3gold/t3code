@@ -4,7 +4,7 @@ import type {
   OrchestrationV2RunAttempt,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 /**
  * Fills a provider turn update with the fields an earlier snapshot of the same turn already

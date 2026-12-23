@@ -2,7 +2,7 @@
 import {
   EnvironmentTranslateUnavailableError,
   EnvironmentTranslateUpstreamError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/translate";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -11,7 +11,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 const DEFAULT_BASE_URL = "https://llm.zxytech.cn/v1";
 // The owner's model-gateway routes by tier. The translate appKey is restricted

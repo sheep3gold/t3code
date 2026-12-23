@@ -1,6 +1,8 @@
-import { type EnvironmentId, type ProviderInstanceId, type ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useAtomValue } from "@effect/atom-react";
-import { Cause, Option } from "effect";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import { msg, T, useGT } from "gt-react";
 import { useEffect, useState } from "react";
 

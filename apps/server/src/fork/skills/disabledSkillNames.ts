@@ -1,4 +1,4 @@
-import type { ServerProvider, ServerProviderSkill } from "@t3tools/contracts";
+import type { ServerProvider, ServerProviderSkill } from "@t3tools/contracts/server";
 
 /**
  * Skills turned off in Settings → Skills, matched by name case-insensitively

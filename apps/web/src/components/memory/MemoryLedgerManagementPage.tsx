@@ -6,7 +6,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentAgentMemory, EnvironmentThreadLedgerSnapshot } from "@t3tools/contracts";
+import type {
+  EnvironmentAgentMemory,
+  EnvironmentThreadLedgerSnapshot,
+} from "@t3tools/contracts/environmentHttp";
 import { msg, T, useGT } from "gt-react";
 import {
   BookOpenIcon,

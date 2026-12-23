@@ -1,11 +1,6 @@
-import {
-  NodeId,
-  type OrchestrationV2ProviderTurn,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunId,
-} from "@t3tools/contracts";
-import { DateTime } from "effect";
+import { NodeId, ProviderThreadId, ProviderTurnId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

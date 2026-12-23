@@ -1,4 +1,5 @@
-import type { ProviderInstanceId, ServerProvider, ServerProviderSkill } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderSkill } from "@t3tools/contracts/server";
 
 export interface SkillRow {
   readonly name: string;

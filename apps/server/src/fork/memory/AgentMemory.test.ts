@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- a real loopback HTTP server stands in for memsearch.
 import * as NodeHttp from "node:http";
 
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { afterEach, vi } from "vite-plus/test";
 import { describe, expect, it } from "@effect/vitest";

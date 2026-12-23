@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createEnvironmentMemoryLedgerAtoms } from "@t3tools/client-runtime/state/memory-ledger";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";

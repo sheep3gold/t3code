@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createEnvironmentWorkflowAtoms } from "@t3tools/client-runtime/state/workflows";
-import type { EnvironmentId, EnvironmentThreadWorkflow, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentThreadWorkflow } from "@t3tools/contracts/environmentHttp";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";

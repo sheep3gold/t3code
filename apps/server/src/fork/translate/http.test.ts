@@ -1,12 +1,16 @@
 // @effect-diagnostics effectTryWithoutCatch:off -- fork code predates these upstream style rules.
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthSessionId } from "@t3tools/contracts";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { Etag, HttpClient, HttpClientResponse, HttpPlatform, HttpRouter } from "effect/http";
+import * as Etag from "effect/http/Etag";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
 import { afterEach, expect, vi } from "vite-plus/test";
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as TranslationHttp from "./http.ts";

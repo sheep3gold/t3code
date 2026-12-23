@@ -4,7 +4,7 @@
  *
  * @module fork/usage/usageFreshness
  */
-import type { ServerProviderUsageLimits } from "@t3tools/contracts";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 
 /** Matches the fork quota probes' cache window, so both sources age alike. */
 export const USAGE_LIMITS_MAX_AGE_MS = 5 * 60 * 1000;

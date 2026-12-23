@@ -6,12 +6,12 @@
  *
  * @module fork/usage/usageQuotaProbe
  */
-import {
-  type ProviderInstanceId,
-  type ServerProviderUsageLimits,
-  type ServerProviderUsageWindow,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ServerProviderUsageLimits,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
 import * as Data from "effect/Data";
@@ -24,7 +24,9 @@ import * as Schema from "effect/Schema";
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 import { makeFactoryApiKeyResolver } from "./factoryApiKey.ts";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,

@@ -1,9 +1,9 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   ForkTranslationHttpApi,
   EnvironmentTranslatePayload,
   EnvironmentTranslateUpstreamError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/translate";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
