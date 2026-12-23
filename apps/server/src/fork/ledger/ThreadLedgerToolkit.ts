@@ -4,7 +4,8 @@
  *
  * @module fork/ledger/ThreadLedgerToolkit
  */
-import { OrchestratorMcpFailure, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

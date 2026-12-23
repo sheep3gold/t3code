@@ -1,4 +1,7 @@
-import type { EnvironmentArtifactKind, EnvironmentArtifactSummary } from "@t3tools/contracts";
+import type {
+  EnvironmentArtifactKind,
+  EnvironmentArtifactSummary,
+} from "@t3tools/contracts/environmentHttp";
 
 export type ArtifactKindFilter = EnvironmentArtifactKind | "all";
 

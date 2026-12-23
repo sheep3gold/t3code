@@ -8,18 +8,17 @@ import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
   CommandId,
-  type ModelSelection,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ResetCreditCoordinator from "../../provider/resetCreditCoordinator.ts";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { describe } from "vite-plus/test";
 
 import { migrateLegacyForkProviderInstance } from "./legacyForkProviderInstances.ts";

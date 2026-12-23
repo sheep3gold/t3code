@@ -7,7 +7,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadSchedule } from "@t3tools/contracts";
+import type { EnvironmentThreadSchedule } from "@t3tools/contracts/environmentHttp";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   CalendarClockIcon,

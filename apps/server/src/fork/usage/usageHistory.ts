@@ -3,7 +3,7 @@
  * Day-window arithmetic and the per-day fold behind the provider usage history
  * payload. Pure, so it is testable without the filesystem, network, or clock.
  */
-import type { UsageBucket, UsageDay } from "@t3tools/contracts";
+import type { UsageBucket, UsageDay } from "@t3tools/contracts/usage";
 
 import { totalTokens } from "@t3tools/provider-core/server/usage";
 

@@ -1,4 +1,4 @@
-import type { EnvironmentThreadWorkflow } from "@t3tools/contracts";
+import type { EnvironmentThreadWorkflow } from "@t3tools/contracts/environmentHttp";
 
 export type WorkflowStatusFilter = "all" | EnvironmentThreadWorkflow["status"];
 

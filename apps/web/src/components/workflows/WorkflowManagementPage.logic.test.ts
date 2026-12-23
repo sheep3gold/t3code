@@ -1,4 +1,5 @@
-import { ThreadId, type EnvironmentThreadWorkflow } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentThreadWorkflow } from "@t3tools/contracts/environmentHttp";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

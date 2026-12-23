@@ -3,11 +3,11 @@
 import {
   CommandId,
   MessageId,
-  OrchestratorMcpFailure,
   PositiveInt,
   ThreadId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Clock from "effect/Clock";
 import * as Cron from "effect/Cron";
 import * as SecureRandom from "effect/crypto/SecureRandom";

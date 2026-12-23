@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { UsageBucket, UsageDay } from "@t3tools/contracts";
+import type { UsageBucket, UsageDay } from "@t3tools/contracts/usage";
 
 import {
   foldInstanceUsage,

@@ -1,6 +1,6 @@
 // @effect-diagnostics effectFnOpportunity:off -- fork code predates these upstream style rules.
 // @effect-diagnostics globalJsonInEffect:off -- skip_dates_json holds a plain string array written inside SQL templates.
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

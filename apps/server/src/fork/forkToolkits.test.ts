@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 import * as Context from "effect/Context";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";

@@ -4,7 +4,7 @@ import type {
   EnvironmentArtifactKind,
   EnvironmentArtifactSummary,
   EnvironmentArtifactVersion,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,

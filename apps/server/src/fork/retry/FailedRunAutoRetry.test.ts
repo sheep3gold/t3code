@@ -4,8 +4,9 @@ import type {
   OrchestrationV2ServerCommand,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
-import { EventId, type OrchestrationV2DomainEvent } from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { EventId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { expect, it } from "@effect/vitest";
 import { describe } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";

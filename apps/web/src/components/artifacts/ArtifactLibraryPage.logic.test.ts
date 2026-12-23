@@ -1,5 +1,5 @@
-import type { EnvironmentArtifactSummary } from "@t3tools/contracts";
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentArtifactSummary } from "@t3tools/contracts/environmentHttp";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { filterArtifacts } from "./ArtifactLibraryPage.logic";

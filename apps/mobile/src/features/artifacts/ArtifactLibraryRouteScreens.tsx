@@ -1,5 +1,6 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import type { EnvironmentArtifactKind, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentArtifactKind } from "@t3tools/contracts/environmentHttp";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";

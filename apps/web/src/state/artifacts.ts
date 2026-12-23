@@ -1,15 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createEnvironmentArtifactAtoms } from "@t3tools/client-runtime/state/artifacts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   EnvironmentArtifactDetail,
   EnvironmentArtifactSummary,
   EnvironmentArtifactVersion,
-  EnvironmentId,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
