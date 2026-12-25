@@ -469,21 +469,27 @@ const readKimiCliOAuthToken = Effect.fn("UsageQuotaProbe.readKimiCliOAuthToken")
   path: Path.Path,
   homeDirectory: string,
 ) {
-  const credentialsPath = path.join(homeDirectory, ".kimi", KIMI_CLI_CREDENTIALS_FILE);
-  const credentialsText = yield* fileSystem
-    .readFileString(credentialsPath)
-    .pipe(Effect.orElseSucceed(() => ""));
-  if (credentialsText.length === 0) return "";
-  const credentials = yield* decodeJson(credentialsText).pipe(Effect.orElseSucceed(() => null));
-  if (typeof credentials !== "object" || credentials === null) return "";
-  const record = credentials as Record<string, unknown>;
-  const accessToken = record.access_token;
-  const expiresAt = record.expires_at;
-  if (typeof accessToken !== "string" || accessToken.length === 0) return "";
-  if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) return "";
   const nowMs = yield* DateTime.now.pipe(Effect.map(DateTime.toEpochMillis));
-  if (expiresAt * 1000 <= nowMs + 30_000) return "";
-  return accessToken;
+  const candidatePaths = [
+    path.join(homeDirectory, ".kimi-code", KIMI_CLI_CREDENTIALS_FILE),
+    path.join(homeDirectory, ".kimi", KIMI_CLI_CREDENTIALS_FILE),
+  ];
+  for (const credentialsPath of candidatePaths) {
+    const credentialsText = yield* fileSystem
+      .readFileString(credentialsPath)
+      .pipe(Effect.orElseSucceed(() => ""));
+    if (credentialsText.length === 0) continue;
+    const credentials = yield* decodeJson(credentialsText).pipe(Effect.orElseSucceed(() => null));
+    if (typeof credentials !== "object" || credentials === null) continue;
+    const record = credentials as Record<string, unknown>;
+    const accessToken = record.access_token;
+    const expiresAt = record.expires_at;
+    if (typeof accessToken !== "string" || accessToken.length === 0) continue;
+    if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) continue;
+    if (expiresAt * 1000 <= nowMs + 30_000) continue;
+    return accessToken;
+  }
+  return "";
 });
 
 /* GLM (Zhipu BigModel anthropic-compatible subscription)              */

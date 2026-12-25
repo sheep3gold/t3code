@@ -14,6 +14,8 @@ export function isDay(value: string): value is UsageDay {
   return DAY_PATTERN.test(value);
 }
 
+const dayFormatters = new Map<string, Intl.DateTimeFormat>();
+
 /**
  * Formats an instant as the `YYYY-MM-DD` day the user experienced in
  * `timeZone`. `en-CA` yields ISO-ordered parts, which is why it is used here
@@ -21,22 +23,25 @@ export function isDay(value: string): value is UsageDay {
  * only).
  */
 export function dayInZone(timestampMs: number, timeZone: string): UsageDay {
-  let format: Intl.DateTimeFormat;
-  try {
-    format = new Intl.DateTimeFormat("en-CA", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    });
-  } catch {
-    // An unknown zone should degrade to UTC rather than fail the whole scan.
-    format = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "UTC",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    });
+  let format = dayFormatters.get(timeZone);
+  if (format === undefined) {
+    try {
+      format = new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      });
+    } catch {
+      // An unknown zone should degrade to UTC rather than fail the whole scan.
+      format = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "UTC",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      });
+    }
+    dayFormatters.set(timeZone, format);
   }
   return format.format(new Date(timestampMs)) as UsageDay;
 }
@@ -63,13 +68,23 @@ export interface HistoryDayByProvider {
   readonly byProvider: ReadonlyMap<string, { totalTokens: number; costUsd: number }>;
 }
 
+/** Structural bucket accepted by daily/ranking folds, including non-contract providers. */
+export interface UsageFoldBucket {
+  readonly day: UsageDay;
+  readonly provider: string;
+  readonly model: string;
+  readonly totals: UsageBucket["totals"];
+  readonly costUsd: number;
+  readonly lastUsedAt?: string | undefined;
+}
+
 /**
  * Folds the summary scan's `(day, provider, model)` buckets into one row per
  * calendar day in `[sinceDay, untilDay]`. Days with no records are zero-filled
  * so the chart shows honest gaps instead of compressing quiet days together.
  */
 export function foldDailyUsage(
-  buckets: readonly UsageBucket[],
+  buckets: readonly UsageFoldBucket[],
   sinceDay: UsageDay,
   untilDay: UsageDay,
 ): HistoryDay[] {
@@ -100,7 +115,7 @@ export function foldDailyUsage(
  * so the chart can show individual provider trends.
  */
 export function foldDailyUsageByProvider(
-  buckets: readonly UsageBucket[],
+  buckets: readonly UsageFoldBucket[],
   sinceDay: UsageDay,
   untilDay: UsageDay,
 ): HistoryDayByProvider[] {
@@ -170,7 +185,7 @@ export interface ModelRankingRow {
  * these rows client-side, so the server returns them already sorted by tokens.
  */
 export function foldModelRanking(
-  buckets: readonly UsageBucket[],
+  buckets: readonly UsageFoldBucket[],
   sinceDay: UsageDay,
   untilDay: UsageDay,
 ): ModelRankingRow[] {
