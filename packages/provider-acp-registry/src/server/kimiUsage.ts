@@ -13,16 +13,14 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { AcpRegistrySettings } from "../settings.ts";
 
 /**
- * The Kimi CLI session log records which tokens each response consumed but
- * never which model served it, so every record is attributed to the Kimi Code
- * plan the CLI talks to.
+ * Legacy Kimi CLI session logs record tokens without a model name; new
+ * `~/.kimi-code` `usage.record` entries name the served model directly.
  */
 const KIMI_USAGE_MODEL = "kimi-code";
 
 /**
- * The Kimi CLI writes its session log as `~/.kimi/sessions/<workspace>/<session>/wire.jsonl`.
- * `context.jsonl` sits next to it and repeats the same conversation without any
- * usage, so only the wire log is read.
+ * Legacy logs live in `~/.kimi/sessions/<workspace>/<session>/wire.jsonl`;
+ * newer ones live in `~/.kimi-code/sessions/<workspace>/<session>/agents/<agent>/wire.jsonl`.
  */
 const KIMI_SESSION_FILE = "wire.jsonl";
 
@@ -35,7 +33,20 @@ export function isKimiCliCommand(commandPath: string): boolean {
   if (trimmed.length === 0) return false;
   const name = trimmed.split(/[\\/]/).pop() ?? "";
   const withoutExtension = name.replace(/\.(exe|cmd|bat)$/i, "");
-  return withoutExtension === "kimi" || withoutExtension === "kimi-cli";
+  return (
+    withoutExtension === "kimi" ||
+    withoutExtension === "kimi-cli" ||
+    withoutExtension === "kimi-code"
+  );
+}
+
+function normalizeKimiModel(raw: unknown): string {
+  if (typeof raw !== "string") return KIMI_USAGE_MODEL;
+  let model = raw.trim();
+  if (model.startsWith("kimi-code/")) model = model.slice("kimi-code/".length);
+  if (model.endsWith(",thinking")) model = model.slice(0, -",thinking".length);
+  model = model.trim();
+  return model.length > 0 ? model : KIMI_USAGE_MODEL;
 }
 
 export function parseKimiLine(line: string): UsageRecord | null {
@@ -52,6 +63,32 @@ function parseKimiRecord(parsed: unknown): UsageRecord | null {
   if (typeof parsed !== "object" || parsed === null) return null;
 
   const record = parsed as Record<string, unknown>;
+  if (record["type"] === "usage.record") {
+    const time = record["time"];
+    if (typeof time !== "number" || !Number.isFinite(time)) return null;
+    const usage = record["usage"];
+    if (typeof usage !== "object" || usage === null) return null;
+    const usageRecord = usage as Record<string, unknown>;
+    const totals = {
+      uncachedInputTokens: tokenCount(usageRecord["inputOther"]),
+      cachedInputTokens: tokenCount(usageRecord["inputCacheRead"]),
+      cacheCreationTokens: tokenCount(usageRecord["inputCacheCreation"]),
+      outputTokens: tokenCount(usageRecord["output"]),
+      reasoningTokens: 0,
+    };
+    if (totalTokens(totals) === 0) return null;
+    return {
+      provider: "kimi",
+      timestampMs: Math.round(time),
+      model: normalizeKimiModel(record["model"]),
+      sessionId: "",
+      totals,
+      reportedCostUsd: null,
+      speed: "standard",
+      dedupeKey: null,
+    };
+  }
+
   const message = record["message"];
   if (typeof message !== "object" || message === null) return null;
   const messageRecord = message as Record<string, unknown>;
@@ -65,7 +102,7 @@ function parseKimiRecord(parsed: unknown): UsageRecord | null {
   if (typeof usage !== "object" || usage === null) return null;
   const usageRecord = usage as Record<string, unknown>;
 
-  // The wire log timestamps in epoch seconds with a fractional part.
+  // The legacy wire log timestamps in epoch seconds with a fractional part.
   const timestamp = record["timestamp"];
   if (typeof timestamp !== "number" || !Number.isFinite(timestamp)) return null;
   const timestampMs = Math.round(timestamp * 1000);
@@ -105,8 +142,12 @@ export const kimiUsageFormat: TranscriptUsageFormat<void> = {
   selectFields: {
     timestamp: true,
     message: { type: true, payload: { token_usage: true, message_id: true } },
+    type: true,
+    time: true,
+    model: true,
+    usage: true,
   },
-  usageMarkers: ['"token_usage"'],
+  usageMarkers: ['"token_usage"', '"usage.record"'],
   parseLine: (line) => orEmpty(parseKimiLine(line)),
   parseProjected: (projected) => orEmpty(parseKimiRecord(projected)),
 };
@@ -123,6 +164,10 @@ export const kimiUsageReader: ProviderUsageReader<AcpRegistrySettings, Path.Path
     return [
       {
         dir: path.resolve(path.join(homeDirectory, ".kimi"), "sessions"),
+        fileName: KIMI_SESSION_FILE,
+      },
+      {
+        dir: path.resolve(path.join(homeDirectory, ".kimi-code"), "sessions"),
         fileName: KIMI_SESSION_FILE,
       },
     ];

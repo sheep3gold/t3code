@@ -47,6 +47,13 @@ import {
   isLocalGemmaProvider,
   readGemmaUsage,
 } from "./gemmaUsage.ts";
+import {
+  foldGatewayInstanceUsage,
+  gatewayUsageBuckets,
+  mergeInstanceUsage,
+  readGatewayUsage,
+  type GatewayUsageSnapshot,
+} from "./gatewayUsage.ts";
 import { hasUsageProbe, readInstanceUsageLimits } from "./usageQuotaProbe.ts";
 import {
   foldInstanceUsage,
@@ -69,6 +76,7 @@ const PROVIDER_USAGE_HISTORY_TIME_ZONE = "Asia/Shanghai";
 
 /** The log read already degrades to null, so this only has to carry the value. */
 const readGemma = Effect.promise(() => readGemmaUsage());
+const readGateway = Effect.promise(() => readGatewayUsage());
 
 const layerProviderUsageSummaryRoute = HttpRouter.add(
   "GET",
@@ -189,6 +197,16 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
       }
       return official;
     };
+    const withInstanceUsage = (
+      instanceId: string,
+      driver: string,
+      official: UsageInstanceUsage | { readonly available: false },
+      gateway: GatewayUsageSnapshot,
+    ): UsageInstanceUsage | { readonly available: false } =>
+      mergeInstanceUsage(
+        usageOrCounted(instanceId, driver, official),
+        foldGatewayInstanceUsage(gateway, instanceId, countedToday),
+      );
 
     if (scope === "history") {
       // Daily rows for the model-usage page's chart: one entry per calendar
@@ -223,7 +241,11 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
             ),
           ),
         );
-      const historyBuckets = withCountedTurns(scanned?.buckets ?? []);
+      const gateway = yield* readGateway;
+      const historyBuckets = [
+        ...withCountedTurns(scanned?.buckets ?? []),
+        ...gatewayUsageBuckets(gateway, sinceDay, untilDay),
+      ];
       const daily = foldDailyUsage(historyBuckets, sinceDay, untilDay);
       const byProvider = foldDailyUsageByProvider(historyBuckets, sinceDay, untilDay);
       const gemma = yield* readGemma;
@@ -289,11 +311,16 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
             ),
           ),
         );
+      const gateway = yield* readGateway;
+      const rankingBuckets = [
+        ...withCountedTurns(scanned?.buckets ?? []),
+        ...gatewayUsageBuckets(gateway, sinceDay, untilDay),
+      ];
       return HttpServerResponse.jsonUnsafe({
         timeZone: PROVIDER_USAGE_HISTORY_TIME_ZONE,
         sinceDay,
         untilDay,
-        rows: foldModelRanking(withCountedTurns(scanned?.buckets ?? []), sinceDay, untilDay),
+        rows: foldModelRanking(rankingBuckets, sinceDay, untilDay),
         available: scanned !== null,
         readAt: scanned?.readAt ?? DateTime.formatIso(yield* DateTime.now),
       });
@@ -333,7 +360,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
       }
       // Attribution is best-effort: a scan failure must not blank the quota
       // windows the caller can still use.
-      const [limits, instancesSummary] = yield* Effect.all(
+      const [limits, instancesSummary, gateway] = yield* Effect.all(
         [
           settings === null
             ? Effect.succeed(undefined)
@@ -348,6 +375,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
               }).pipe(Effect.as(null)),
             ),
           ),
+          readGateway,
         ],
         { concurrency: "unbounded" },
       );
@@ -382,7 +410,12 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
           ...providerIdentity(currentProvider),
           usage:
             gemma?.provider.usage ??
-            usageOrCounted(currentProvider.instanceId, currentProvider.driver, transcriptUsage),
+            withInstanceUsage(
+              currentProvider.instanceId,
+              currentProvider.driver,
+              transcriptUsage,
+              gateway,
+            ),
           usageLimits: gemma?.provider.usageLimits ??
             limits ??
             currentProvider.usageLimits ?? {
@@ -446,7 +479,9 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
     );
     const limitsById = new Map(instanceLimits);
 
-    const gemma = yield* readGemma;
+    const [gemma, gateway] = yield* Effect.all([readGemma, readGateway], {
+      concurrency: "unbounded",
+    });
     const listed = currentProviders.map((provider) => {
       const local =
         gemma !== null &&
@@ -460,10 +495,11 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
         usage:
           local && gemma
             ? gemma.provider.usage
-            : usageOrCounted(
+            : withInstanceUsage(
                 provider.instanceId,
                 provider.driver,
                 usageByInstance.get(provider.instanceId) ?? { available: false },
+                gateway,
               ),
         usageLimits:
           local && gemma

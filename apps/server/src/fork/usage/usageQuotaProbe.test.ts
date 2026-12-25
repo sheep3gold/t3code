@@ -308,6 +308,56 @@ describe("usageQuotaProbe", () => {
     },
   );
 
+  it.live("kimi_cli prefers ~/.kimi-code credentials over legacy ~/.kimi credentials", () => {
+    const requests: Array<{ url: string; authorization?: string | undefined }> = [];
+    return Effect.gen(function* () {
+      clearUsageQuotaProbeCache();
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      const legacyDir = path.join(home, ".kimi", "credentials");
+      const newDir = path.join(home, ".kimi-code", "credentials");
+      yield* fileSystem.makeDirectory(legacyDir, { recursive: true });
+      yield* fileSystem.makeDirectory(newDir, { recursive: true });
+      const settings = { providerInstances: { kimi_cli: { driver: "acpRegistry" } } } as never;
+      const originalHome = process.env.HOME;
+      process.env.HOME = home;
+      try {
+        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+        yield* fileSystem.writeFileString(
+          path.join(legacyDir, "kimi-code.json"),
+          JSON.stringify({ access_token: "legacy-key", expires_at: nowMs / 1000 + 900 }),
+        );
+        yield* fileSystem.writeFileString(
+          path.join(newDir, "kimi-code.json"),
+          JSON.stringify({ access_token: "new-key", expires_at: nowMs / 1000 + 900 }),
+        );
+        yield* readInstanceUsageLimits(settings, "kimi_cli");
+        assert.deepStrictEqual(requests[0], {
+          url: "https://api.kimi.com/coding/v1/usages",
+          authorization: "Bearer new-key",
+        });
+
+        clearUsageQuotaProbeCache();
+        yield* fileSystem.writeFileString(
+          path.join(newDir, "kimi-code.json"),
+          JSON.stringify({ access_token: "expired-new", expires_at: 1 }),
+        );
+        yield* readInstanceUsageLimits(settings, "kimi_cli");
+        assert.deepStrictEqual(requests[1], {
+          url: "https://api.kimi.com/coding/v1/usages",
+          authorization: "Bearer legacy-key",
+        });
+      } finally {
+        if (originalHome === undefined) delete process.env.HOME;
+        else process.env.HOME = originalHome;
+      }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(stubClient({ usages: { limit_5h: { used_ratio: 0.25 } } }, requests)),
+    );
+  });
+
   it.live("deepseek probe reports the CNY prepaid balance with its top-up/granted split", () => {
     const requests: Array<{ url: string; authorization?: string | undefined }> = [];
     return Effect.gen(function* () {
