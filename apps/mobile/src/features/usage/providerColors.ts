@@ -12,6 +12,7 @@ export function providerColors(scheme: "light" | "dark"): Record<UsageProviderKi
     minimax: "#e0566b",
     kiro: "#7c5cbf",
     pi: "#4d9f8a",
+    githubCopilot: "#be62bb",
     muse: "#0866ff",
   };
 }

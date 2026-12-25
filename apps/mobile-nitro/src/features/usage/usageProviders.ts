@@ -13,6 +13,7 @@ export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
   "kimi",
   "minimax",
   "kiro",
+  "githubCopilot",
   "muse",
 ];
 
@@ -32,5 +33,6 @@ export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   kimi: "Kimi CLI",
   minimax: "MiniMax Code",
   kiro: "Kiro CLI",
+  githubCopilot: "GitHub Copilot",
   muse: "Muse Code",
 };
