@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as WrappedRouteImport } from './routes/wrapped'
 import { Route as WorkflowAdminRouteImport } from './routes/workflow-admin'
 import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as SchedulesRouteImport } from './routes/schedules'
@@ -62,6 +63,11 @@ import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draf
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
 
+const WrappedRoute = WrappedRouteImport.update({
+  id: '/wrapped',
+  path: '/wrapped',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WorkflowAdminRoute = WorkflowAdminRouteImport.update({
   id: '/workflow-admin',
   path: '/workflow-admin',
@@ -343,6 +349,7 @@ export interface FileRoutesByFullPath {
   '/schedules': typeof SchedulesRoute
   '/welcome': typeof WelcomeRoute
   '/workflow-admin': typeof WorkflowAdminRoute
+  '/wrapped': typeof WrappedRoute
   '/issues': typeof ChatIssuesRoute
   '/new': typeof ChatNewRoute
   '/pull-requests': typeof ChatPullRequestsRoute
@@ -395,6 +402,7 @@ export interface FileRoutesByTo {
   '/schedules': typeof SchedulesRoute
   '/welcome': typeof WelcomeRoute
   '/workflow-admin': typeof WorkflowAdminRoute
+  '/wrapped': typeof WrappedRoute
   '/issues': typeof ChatIssuesRoute
   '/new': typeof ChatNewRoute
   '/pull-requests': typeof ChatPullRequestsRoute
@@ -450,6 +458,7 @@ export interface FileRoutesById {
   '/schedules': typeof SchedulesRoute
   '/welcome': typeof WelcomeRoute
   '/workflow-admin': typeof WorkflowAdminRoute
+  '/wrapped': typeof WrappedRoute
   '/_chat/issues': typeof ChatIssuesRoute
   '/_chat/new': typeof ChatNewRoute
   '/_chat/pull-requests': typeof ChatPullRequestsRoute
@@ -506,6 +515,7 @@ export interface FileRouteTypes {
     | '/schedules'
     | '/welcome'
     | '/workflow-admin'
+    | '/wrapped'
     | '/issues'
     | '/new'
     | '/pull-requests'
@@ -558,6 +568,7 @@ export interface FileRouteTypes {
     | '/schedules'
     | '/welcome'
     | '/workflow-admin'
+    | '/wrapped'
     | '/issues'
     | '/new'
     | '/pull-requests'
@@ -612,6 +623,7 @@ export interface FileRouteTypes {
     | '/schedules'
     | '/welcome'
     | '/workflow-admin'
+    | '/wrapped'
     | '/_chat/issues'
     | '/_chat/new'
     | '/_chat/pull-requests'
@@ -667,12 +679,20 @@ export interface RootRouteChildren {
   SchedulesRoute: typeof SchedulesRoute
   WelcomeRoute: typeof WelcomeRoute
   WorkflowAdminRoute: typeof WorkflowAdminRoute
+  WrappedRoute: typeof WrappedRoute
   ProjectsProjectKeyRoute: typeof ProjectsProjectKeyRoute
   ThreadsEnvironmentIdThreadIdRoute: typeof ThreadsEnvironmentIdThreadIdRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/wrapped': {
+      id: '/wrapped'
+      path: '/wrapped'
+      fullPath: '/wrapped'
+      preLoaderRoute: typeof WrappedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/workflow-admin': {
       id: '/workflow-admin'
       path: '/workflow-admin'
@@ -1149,6 +1169,7 @@ const rootRouteChildren: RootRouteChildren = {
   SchedulesRoute: SchedulesRoute,
   WelcomeRoute: WelcomeRoute,
   WorkflowAdminRoute: WorkflowAdminRoute,
+  WrappedRoute: WrappedRoute,
   ProjectsProjectKeyRoute: ProjectsProjectKeyRoute,
   ThreadsEnvironmentIdThreadIdRoute: ThreadsEnvironmentIdThreadIdRoute,
 }
