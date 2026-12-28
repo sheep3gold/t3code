@@ -38,6 +38,13 @@ import {
   renewAntigravityCliToken,
 } from "./antigravityCredentials.ts";
 import { ensureGrokQuotaCredential } from "./grokCredentials.ts";
+import {
+  defaultGeminiAppQuotaCachePath,
+  defaultGeminiAppQuotaFetchPath,
+  isGeminiAcpCommand,
+  parseGeminiAppQuotaCache,
+  refreshGeminiAppQuotaCache,
+} from "./geminiAppQuota.ts";
 import { ensureKiroOauthToken } from "./kiroCredentials.ts";
 
 /** Instances refresh at most this often; the page polls every 30s, and
@@ -1706,6 +1713,35 @@ const tianyiProbe = Effect.fn("UsageQuotaProbe.tianyiProbe")(function* (
   return yield* tianyiConsoleProbe(client, token);
 });
 
+const geminiAppProbe = Effect.fn("UsageQuotaProbe.geminiAppProbe")(function* (
+  fileSystem: FileSystem.FileSystem,
+  quotaCachePath: string,
+  quotaFetchPath: string | undefined,
+  refresh: boolean,
+) {
+  const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  let refreshError: string | undefined;
+  if (refresh && quotaFetchPath !== undefined) {
+    const refreshed = yield* refreshGeminiAppQuotaCache(quotaFetchPath);
+    if (!refreshed.ok) refreshError = refreshed.detail;
+  }
+  const raw = yield* fileSystem.readFileString(quotaCachePath).pipe(Effect.orElseSucceed(() => ""));
+  if (raw.length === 0) {
+    return windowUnavailable(
+      checkedAt,
+      refreshError !== undefined
+        ? `刷新 Gemini 额度失败：${refreshError}`
+        : "尚无 Gemini 额度缓存，点击刷新或执行一次任务后更新",
+    );
+  }
+  const parsed = yield* decodeJson(raw).pipe(Effect.orElseSucceed(() => null));
+  const limits = parseGeminiAppQuotaCache(parsed, checkedAt);
+  if (limits === null) {
+    return windowUnavailable(checkedAt, "Gemini 额度缓存格式无效");
+  }
+  return limits;
+});
+
 /* Instance wiring + cache                                              */
 
 type ProbeKind =
@@ -1720,6 +1756,7 @@ type ProbeKind =
   | "factory"
   | "minimax"
   | "antigravity"
+  | "geminiApp"
   | "kiro"
   | "grok";
 
@@ -1843,6 +1880,8 @@ const probeForInstance = (
   readonly home: string | null;
   readonly etcdKey?: string;
   readonly commandPath?: string;
+  readonly quotaCachePath?: string;
+  readonly quotaFetchPath?: string;
 } | null => {
   const instance = settings.providerInstances[instanceKey as never];
   if (instanceKey === "claude_glm")
@@ -1897,6 +1936,27 @@ const probeForInstance = (
         ? configCommandPath.trim()
         : (instanceEnvVariable(settings, instanceKey, "GROK_CLI_PATH") ?? "grok");
     return { kind: "grok", home, commandPath };
+  }
+  if (instance !== undefined) {
+    const configCommandPath = ((instance.config ?? {}) as { commandPath?: unknown }).commandPath;
+    if (
+      instanceKey === "gemini_app" ||
+      (typeof configCommandPath === "string" && isGeminiAcpCommand(configCommandPath))
+    ) {
+      const home = process.env.HOME ?? null;
+      const quotaCachePath =
+        instanceEnvVariable(settings, instanceKey, "GEMINI_ACP_QUOTA_CACHE") ??
+        (home !== null ? defaultGeminiAppQuotaCachePath(home) : null);
+      const quotaFetchPath =
+        instanceEnvVariable(settings, instanceKey, "GEMINI_ACP_QUOTA_FETCH") ??
+        (home !== null ? defaultGeminiAppQuotaFetchPath(home) : null);
+      return {
+        kind: "geminiApp",
+        home,
+        ...(quotaCachePath !== null ? { quotaCachePath } : {}),
+        ...(quotaFetchPath !== null ? { quotaFetchPath } : {}),
+      };
+    }
   }
   if (instance !== undefined && (instanceKey === "kiro" || instance.driver === "acpRegistry")) {
     const configCommandPath = ((instance?.config ?? {}) as { commandPath?: unknown }).commandPath;
@@ -1987,24 +2047,31 @@ export const readInstanceUsageLimits = Effect.fn("usageQuotaProbe.readInstanceUs
                             probe.home,
                             renewAntigravitySignIn(settings, instanceKey, probe.home),
                           )
-                        : probe.kind === "kiro" &&
-                            probe.home !== null &&
-                            probe.commandPath !== undefined
-                          ? kiroProbe(client, probe.home, probe.commandPath)
-                          : probe.kind === "glmCoding" && probe.home !== null
-                            ? glmCodingProbe(client, fileSystem, path, probe.home)
-                            : probe.kind === "grok" &&
-                                probe.home !== null &&
-                                probe.commandPath !== undefined
-                              ? grokProbe(fileSystem, path, probe.home, probe.commandPath)
-                              : probe.kind === "tianyi"
-                                ? tianyiProbe(client)
-                                : Effect.fail(
-                                    new UsageQuotaProbeError({
-                                      probe: probe.kind,
-                                      detail: "instance home could not be resolved",
-                                    }),
-                                  );
+                        : probe.kind === "geminiApp" && probe.quotaCachePath !== undefined
+                          ? geminiAppProbe(
+                              fileSystem,
+                              probe.quotaCachePath,
+                              probe.quotaFetchPath,
+                              options?.refresh === true,
+                            )
+                          : probe.kind === "kiro" &&
+                              probe.home !== null &&
+                              probe.commandPath !== undefined
+                            ? kiroProbe(client, probe.home, probe.commandPath)
+                            : probe.kind === "glmCoding" && probe.home !== null
+                              ? glmCodingProbe(client, fileSystem, path, probe.home)
+                              : probe.kind === "grok" &&
+                                  probe.home !== null &&
+                                  probe.commandPath !== undefined
+                                ? grokProbe(fileSystem, path, probe.home, probe.commandPath)
+                                : probe.kind === "tianyi"
+                                  ? tianyiProbe(client)
+                                  : Effect.fail(
+                                      new UsageQuotaProbeError({
+                                        probe: probe.kind,
+                                        detail: "instance home could not be resolved",
+                                      }),
+                                    );
 
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     let transient = false;
