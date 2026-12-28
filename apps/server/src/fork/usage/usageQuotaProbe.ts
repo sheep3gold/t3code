@@ -32,6 +32,7 @@ import {
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as AntigravityInstallation from "../../provider/AntigravityInstallation.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   type AntigravityCliRenewalError,
   readAntigravityCliToken,
@@ -45,6 +46,13 @@ import {
   parseGeminiAppQuotaCache,
   refreshGeminiAppQuotaCache,
 } from "./geminiAppQuota.ts";
+import {
+  ZCODE_QUOTA_PATH,
+  defaultZcodeHome,
+  isZcodeAcpCommand,
+  isZcodeQuotaAuthRejection,
+  readZcodeQuotaCandidates,
+} from "./zcodeQuota.ts";
 import { ensureKiroOauthToken } from "./kiroCredentials.ts";
 
 /** Instances refresh at most this often; the page polls every 30s, and
@@ -1742,6 +1750,55 @@ const geminiAppProbe = Effect.fn("UsageQuotaProbe.geminiAppProbe")(function* (
   return limits;
 });
 
+const zcodeAcpProbe = Effect.fn("UsageQuotaProbe.zcodeAcpProbe")(function* (
+  client: HttpClient.HttpClient,
+  zcodeHome: string,
+  credentialSecret?: string,
+  credentialSecretFile?: string,
+) {
+  const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const platform = yield* HostProcess.Platform;
+  const candidates = yield* Effect.promise(() =>
+    readZcodeQuotaCandidates(zcodeHome, credentialSecret, credentialSecretFile, platform),
+  );
+  if (candidates.length === 0) {
+    return windowUnavailable(checkedAt, "ZCode 尚未登录或缺少可用凭证");
+  }
+  let lastMessage = "ZCode 配额接口未返回窗口";
+  for (const candidate of candidates) {
+    const document = yield* getJson(
+      client,
+      "zcodeAcp",
+      HttpClientRequest.get(`${candidate.host}${ZCODE_QUOTA_PATH}`).pipe(
+        HttpClientRequest.setHeader("Authorization", `Bearer ${candidate.token}`),
+        HttpClientRequest.acceptJson,
+      ),
+    );
+    if (isZcodeQuotaAuthRejection(document)) {
+      const msg =
+        typeof document === "object" && document !== null
+          ? (document as { msg?: unknown }).msg
+          : undefined;
+      if (typeof msg === "string" && msg.trim().length > 0) lastMessage = msg.trim();
+      continue;
+    }
+    const rawLimits =
+      typeof document === "object" && document !== null
+        ? ((document as { data?: { limits?: GlmLimit[] } }).data?.limits ?? [])
+        : [];
+    const windows = glmLimitWindows(Array.isArray(rawLimits) ? rawLimits : []);
+    if (windows.length > 0) {
+      return { checkedAt, windows } satisfies ServerProviderUsageLimits;
+    }
+    const msg =
+      typeof document === "object" && document !== null
+        ? (document as { msg?: unknown }).msg
+        : undefined;
+    if (typeof msg === "string" && msg.trim().length > 0) lastMessage = msg.trim();
+  }
+  return windowUnavailable(checkedAt, lastMessage);
+});
+
 /* Instance wiring + cache                                              */
 
 type ProbeKind =
@@ -1757,6 +1814,7 @@ type ProbeKind =
   | "minimax"
   | "antigravity"
   | "geminiApp"
+  | "zcodeAcp"
   | "kiro"
   | "grok";
 
@@ -1882,6 +1940,8 @@ const probeForInstance = (
   readonly commandPath?: string;
   readonly quotaCachePath?: string;
   readonly quotaFetchPath?: string;
+  readonly credentialSecret?: string;
+  readonly credentialSecretFile?: string;
 } | null => {
   const instance = settings.providerInstances[instanceKey as never];
   if (instanceKey === "claude_glm")
@@ -1955,6 +2015,27 @@ const probeForInstance = (
         home,
         ...(quotaCachePath !== null ? { quotaCachePath } : {}),
         ...(quotaFetchPath !== null ? { quotaFetchPath } : {}),
+      };
+    }
+    if (
+      instanceKey === "zcode" ||
+      (typeof configCommandPath === "string" && isZcodeAcpCommand(configCommandPath))
+    ) {
+      const home = process.env.HOME ?? null;
+      const zcodeHome =
+        instanceEnvVariable(settings, instanceKey, "ZCODE_HOME") ??
+        (home !== null ? defaultZcodeHome(home) : null);
+      const credentialSecret =
+        instanceEnvVariable(settings, instanceKey, "ZCODE_CREDENTIAL_SECRET") ??
+        process.env.ZCODE_CREDENTIAL_SECRET;
+      const credentialSecretFile =
+        instanceEnvVariable(settings, instanceKey, "ZCODE_CREDENTIAL_SECRET_FILE") ??
+        process.env.ZCODE_CREDENTIAL_SECRET_FILE;
+      return {
+        kind: "zcodeAcp",
+        home: zcodeHome,
+        ...(credentialSecret ? { credentialSecret } : {}),
+        ...(credentialSecretFile ? { credentialSecretFile } : {}),
       };
     }
   }
@@ -2054,24 +2135,31 @@ export const readInstanceUsageLimits = Effect.fn("usageQuotaProbe.readInstanceUs
                               probe.quotaFetchPath,
                               options?.refresh === true,
                             )
-                          : probe.kind === "kiro" &&
-                              probe.home !== null &&
-                              probe.commandPath !== undefined
-                            ? kiroProbe(client, probe.home, probe.commandPath)
-                            : probe.kind === "glmCoding" && probe.home !== null
-                              ? glmCodingProbe(client, fileSystem, path, probe.home)
-                              : probe.kind === "grok" &&
-                                  probe.home !== null &&
-                                  probe.commandPath !== undefined
-                                ? grokProbe(fileSystem, path, probe.home, probe.commandPath)
-                                : probe.kind === "tianyi"
-                                  ? tianyiProbe(client)
-                                  : Effect.fail(
-                                      new UsageQuotaProbeError({
-                                        probe: probe.kind,
-                                        detail: "instance home could not be resolved",
-                                      }),
-                                    );
+                          : probe.kind === "zcodeAcp" && probe.home !== null
+                            ? zcodeAcpProbe(
+                                client,
+                                probe.home,
+                                probe.credentialSecret,
+                                probe.credentialSecretFile,
+                              )
+                            : probe.kind === "kiro" &&
+                                probe.home !== null &&
+                                probe.commandPath !== undefined
+                              ? kiroProbe(client, probe.home, probe.commandPath)
+                              : probe.kind === "glmCoding" && probe.home !== null
+                                ? glmCodingProbe(client, fileSystem, path, probe.home)
+                                : probe.kind === "grok" &&
+                                    probe.home !== null &&
+                                    probe.commandPath !== undefined
+                                  ? grokProbe(fileSystem, path, probe.home, probe.commandPath)
+                                  : probe.kind === "tianyi"
+                                    ? tianyiProbe(client)
+                                    : Effect.fail(
+                                        new UsageQuotaProbeError({
+                                          probe: probe.kind,
+                                          detail: "instance home could not be resolved",
+                                        }),
+                                      );
 
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     let transient = false;
