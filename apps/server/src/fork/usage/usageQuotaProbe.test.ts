@@ -1028,6 +1028,125 @@ describe("usageQuotaProbe", () => {
     }).pipe(Effect.scoped, Effect.provide(layers)),
   );
 
+  it.live(
+    "zcode instance routes to zcodeAcp probe (not kiro) and falls back on HTTP 200 auth rejection",
+    () =>
+      Effect.gen(function* () {
+        const crypto = yield* Effect.promise(() => import("node:crypto"));
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fileSystem.makeTempDirectoryScoped();
+        const v2Dir = path.join(dir, "v2");
+        yield* fileSystem.makeDirectory(v2Dir, { recursive: true });
+        const secret = "s".repeat(64);
+        const key = crypto.createHash("sha256").update(secret).digest();
+        const fingerprint = crypto.createHash("sha256").update(key).digest("hex").slice(0, 24);
+        const iv = crypto.randomBytes(12);
+        const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+        const ct = Buffer.concat([cipher.update("oauth-jwt-ok", "utf8"), cipher.final()]);
+        const tag = cipher.getAuthTag();
+        const encJwt = `enc:v2:env:${fingerprint}:${iv.toString("base64url")}.${tag.toString("base64url")}.${ct.toString("base64url")}`;
+        yield* fileSystem.writeFileString(path.join(dir, "credential-secret"), secret);
+        yield* fileSystem.writeFileString(
+          path.join(v2Dir, "acp-accounts.json"),
+          JSON.stringify({ version: 1, accounts: { bigmodel: { apiKey: "stale-key" } } }),
+        );
+        yield* fileSystem.writeFileString(
+          path.join(v2Dir, "credentials.json"),
+          JSON.stringify({ "oauth:bigmodel:access_token": encJwt }),
+        );
+
+        const seenAuth: string[] = [];
+        const zcodeLayers = Layer.mergeAll(
+          probeServices,
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => {
+              const auth = request.headers.authorization ?? "";
+              seenAuth.push(auth);
+              const body =
+                auth === "Bearer stale-key"
+                  ? { success: false, code: 1000, msg: "token expired" }
+                  : {
+                      success: true,
+                      code: 200,
+                      data: {
+                        limits: [
+                          { type: "TOKENS_LIMIT", unit: 3, number: 5, percentage: 18 },
+                          { type: "TOKENS_LIMIT", unit: 6, number: 7, percentage: 42 },
+                          {
+                            type: "TIME_LIMIT",
+                            unit: 5,
+                            currentValue: 12,
+                            usage: 100,
+                            percentage: 12,
+                          },
+                        ],
+                      },
+                    };
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify(body), {
+                    status: 200,
+                    headers: { "content-type": "application/json" },
+                  }),
+                ),
+              );
+            }),
+          ),
+        );
+
+        clearUsageQuotaProbeCache();
+        const settings = {
+          providerInstances: {
+            zcode: {
+              driver: "acpRegistry",
+              environment: [{ name: "ZCODE_HOME", value: dir }],
+              config: { source: "local", commandPath: "/home/ubuntu/.local/bin/zcode-acp" },
+            },
+          },
+        } as never;
+
+        const limits = yield* readInstanceUsageLimits(settings, "zcode").pipe(
+          Effect.provide(zcodeLayers),
+        );
+        assert.isUndefined(limits?.unavailable);
+        assert.deepStrictEqual(seenAuth, ["Bearer stale-key", "Bearer oauth-jwt-ok"]);
+        assert.deepStrictEqual(
+          limits?.windows.map((w) => [w.id, w.kind, w.usedPercent]),
+          [
+            ["five_hour", "session", 18],
+            ["weekly_tokens", "weekly", 42],
+            ["mcp_calls", "monthly", 12],
+          ],
+        );
+      }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
+
+  it.live(
+    "arbitrary acpRegistry instance running zcode-acp routes to zcodeAcp probe when unauthenticated",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const dir = yield* fileSystem.makeTempDirectoryScoped();
+        clearUsageQuotaProbeCache();
+        const settings = {
+          providerInstances: {
+            acp_zcode_local: {
+              driver: "acpRegistry",
+              environment: [{ name: "ZCODE_HOME", value: dir }],
+              config: { source: "local", commandPath: "/home/ubuntu/.local/bin/zcode-acp" },
+            },
+          },
+        } as never;
+
+        const limits = yield* readInstanceUsageLimits(settings, "acp_zcode_local");
+        assert.strictEqual(limits?.unavailable?.reason, "probeFailed");
+        assert.include(limits?.unavailable?.message ?? "", "ZCode");
+      }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
+
   // The glmuse dashboard indexes keys by their 28-char prefix; the probe must
   // send exactly that and never the full key.
   const glmCodingKey = "a".repeat(24) + "." + "b".repeat(24);
