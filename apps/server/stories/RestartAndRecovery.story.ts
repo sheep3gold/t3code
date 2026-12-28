@@ -135,6 +135,44 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
+  it.effect.each([
+    { sentBy: "the user", options: {} },
+    { sentBy: "a client on return", options: { idleCompaction: "onReturn" as const } },
+  ])(
+    "[#30206] finishes a restarted /compact from $sentBy before draining its queue in order",
+    ({ options }) => {
+      const thread = Thread.ref("restart-compact");
+      const compaction = [
+        Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(thread)),
+      ];
+      return autoContinueStory(
+        Story.runningTurn(thread, "hello"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "/compact", options)),
+        compaction,
+        Story.when(Thread.queue(thread, "first")),
+        Story.when(Thread.queue(thread, "second")),
+        Story.reconcile("startup"),
+        compaction,
+        Story.advance("1 second"),
+        Story.reconcile("startup"),
+        compaction,
+        Story.projection(thread, (p) => {
+          // Fork: a continuing thread keeps its queue without a hold, so both stay queued, not held.
+          const queued = p.runs.filter((run) => run.status === "queued");
+          assert.lengthOf(queued, 2);
+          assert.isTrue(queued.every((run) => !run.queueHeld));
+        }),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, "first"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, "second"),
+      );
+    },
+  );
+
   it.effect("does not continue a run the user already asked to stop before the restart", () => {
     const t1 = Thread.ref("restart-after-stop");
     return autoContinueStory(
