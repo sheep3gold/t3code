@@ -876,6 +876,158 @@ describe("usageQuotaProbe", () => {
     }).pipe(Effect.scoped, Effect.provide(layers)),
   );
 
+  it.live("gemini_app reads cached session, weekly, and credits windows", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped();
+      const cachePath = path.join(dir, "quota-cache.json");
+      const checkedAt = "2026-12-28T14:58:30.602Z";
+      yield* fileSystem.writeFileString(
+        cachePath,
+        JSON.stringify({
+          ok: true,
+          checkedAt,
+          windows: [
+            {
+              id: "gemini_session",
+              kind: "session",
+              label: "当前用量",
+              usedPercent: 4.0,
+              resetsAt: "2026-12-28T19:03:00Z",
+            },
+            {
+              id: "gemini_weekly",
+              kind: "weekly",
+              label: "每周限额",
+              usedPercent: 0.0,
+              resetsAt: "2027-01-04T14:03:00Z",
+            },
+            {
+              id: "gemini_credits",
+              kind: "other",
+              label: "AI 点数",
+              usedPercent: 0,
+              remaining: 0,
+              remainingUnit: "点数",
+            },
+          ],
+        }),
+      );
+      clearUsageQuotaProbeCache();
+      const settings = {
+        providerInstances: {
+          gemini_app: {
+            driver: "acpRegistry",
+            environment: [{ name: "GEMINI_ACP_QUOTA_CACHE", value: cachePath }],
+          },
+        },
+      } as never;
+
+      const limits = yield* readInstanceUsageLimits(settings, "gemini_app");
+      assert.isDefined(limits);
+      assert.isUndefined(limits?.unavailable);
+      assert.strictEqual(limits?.checkedAt, checkedAt);
+      assert.deepStrictEqual(
+        limits?.windows.map((w) => [w.id, w.kind, w.usedPercent, w.remaining, w.remainingUnit]),
+        [
+          ["gemini_session", "session", 4, undefined, undefined],
+          ["gemini_weekly", "weekly", 0, undefined, undefined],
+          ["gemini_credits", "other", 0, 0, "点数"],
+        ],
+      );
+      assert.strictEqual(limits?.windows[0]?.resetsAt, "2026-12-28T19:03:00Z");
+      assert.strictEqual(limits?.windows[1]?.resetsAt, "2027-01-04T14:03:00Z");
+    }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
+
+  it.live("arbitrary acpRegistry instance running gemini-acp routes to geminiApp probe", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const previousHome = process.env.HOME;
+      process.env.HOME = yield* fileSystem.makeTempDirectoryScoped();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (previousHome === undefined) {
+            delete process.env.HOME;
+          } else {
+            process.env.HOME = previousHome;
+          }
+        }),
+      );
+      clearUsageQuotaProbeCache();
+      const settings = {
+        providerInstances: {
+          acp_gemini_mac32: {
+            driver: "acpRegistry",
+            config: {
+              source: "local",
+              commandPath: "/home/ubuntu/.local/bin/gemini-acp",
+            },
+          },
+        },
+      } as never;
+
+      const limits = yield* readInstanceUsageLimits(settings, "acp_gemini_mac32");
+      assert.isDefined(limits);
+      assert.strictEqual(limits?.unavailable?.reason, "probeFailed");
+      assert.include(limits?.unavailable?.message ?? "", "Gemini 额度缓存");
+    }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
+
+  it.live("gemini_app refresh executes fetch script and falls back to cache on failure", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped();
+      const cachePath = path.join(dir, "quota-cache.json");
+      const okFetchPath = path.join(dir, "fetch-ok.sh");
+      const failFetchPath = path.join(dir, "fetch-fail.sh");
+      yield* fileSystem.writeFileString(
+        okFetchPath,
+        `#!/bin/sh\ncat > ${JSON.stringify(cachePath)} <<'JSON'\n{"ok":true,"checkedAt":"2026-12-28T15:10:00Z","windows":[{"id":"gemini_session","kind":"session","label":"当前用量","usedPercent":12}]}\nJSON\n`,
+      );
+      yield* fileSystem.chmod(okFetchPath, 0o755);
+      yield* fileSystem.writeFileString(failFetchPath, "#!/bin/sh\necho boom >&2\nexit 1\n");
+      yield* fileSystem.chmod(failFetchPath, 0o755);
+
+      clearUsageQuotaProbeCache();
+      const okSettings = {
+        providerInstances: {
+          gemini_app: {
+            driver: "acpRegistry",
+            environment: [
+              { name: "GEMINI_ACP_QUOTA_CACHE", value: cachePath },
+              { name: "GEMINI_ACP_QUOTA_FETCH", value: okFetchPath },
+            ],
+          },
+        },
+      } as never;
+      const refreshed = yield* readInstanceUsageLimits(okSettings, "gemini_app", { refresh: true });
+      assert.strictEqual(refreshed?.checkedAt, "2026-12-28T15:10:00Z");
+      assert.strictEqual(refreshed?.windows[0]?.usedPercent, 12);
+
+      clearUsageQuotaProbeCache();
+      const failSettings = {
+        providerInstances: {
+          gemini_app: {
+            driver: "acpRegistry",
+            environment: [
+              { name: "GEMINI_ACP_QUOTA_CACHE", value: cachePath },
+              { name: "GEMINI_ACP_QUOTA_FETCH", value: failFetchPath },
+            ],
+          },
+        },
+      } as never;
+      const fallback = yield* readInstanceUsageLimits(failSettings, "gemini_app", {
+        refresh: true,
+      });
+      assert.isUndefined(fallback?.unavailable);
+      assert.strictEqual(fallback?.checkedAt, "2026-12-28T15:10:00Z");
+      assert.strictEqual(fallback?.windows[0]?.usedPercent, 12);
+    }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
+
   // The glmuse dashboard indexes keys by their 28-char prefix; the probe must
   // send exactly that and never the full key.
   const glmCodingKey = "a".repeat(24) + "." + "b".repeat(24);
