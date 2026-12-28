@@ -134,6 +134,9 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ForkTurnContext from "../fork/turnContext/ForkTurnContext.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
 const layerProjectSetupScriptRunnerNoScript = Layer.succeed(
@@ -7710,4 +7713,261 @@ describe("UsageLimitRecoveryWorker fallback model", () => {
     );
     assert.isEmpty(limitFallbackCommands(makeShell({ status: "completed" }), fallback));
   });
+});
+
+describe("ForkTurnContext delivery", () => {
+  const makeForkContextLayer = () => {
+    const startTurnCalls: Array<{
+      readonly text: string;
+      readonly inlineContextLength?: number | undefined;
+    }> = [];
+    const forkContextReads: Array<string> = [];
+    const testAdapter = {
+      instanceId: modelSelection.instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+      openSession: ({ providerSessionId, runtimePolicy }) =>
+        Effect.map(
+          DateTime.now,
+          (now) =>
+            ({
+              instanceId: modelSelection.instanceId,
+              driver: ProviderDriverKind.make("codex"),
+              providerSessionId,
+              providerSession: {
+                id: providerSessionId,
+                driver: ProviderDriverKind.make("codex"),
+                providerInstanceId: modelSelection.instanceId,
+                status: "ready",
+                cwd: runtimePolicy.cwd,
+                model: modelSelection.model,
+                capabilities: CodexProviderCapabilities,
+                createdAt: now,
+                updatedAt: now,
+                lastError: null,
+              },
+              events: Stream.never,
+              ensureThread: ({
+                threadId,
+                existingProviderThread,
+              }: ProviderAdapter.ProviderAdapterEnsureThreadInput) =>
+                Effect.succeed({
+                  id:
+                    existingProviderThread?.id ??
+                    ProviderThreadId.make(`provider-thread:${threadId}`),
+                  driver: ProviderDriverKind.make("codex"),
+                  providerInstanceId: modelSelection.instanceId,
+                  providerSessionId,
+                  appThreadId: threadId,
+                  ownerNodeId: null,
+                  nativeThreadRef: {
+                    driver: ProviderDriverKind.make("codex"),
+                    nativeId: `native:${threadId}`,
+                    strength: "strong" as const,
+                  },
+                  nativeConversationHeadRef: null,
+                  status: "idle" as const,
+                  firstRunOrdinal: null,
+                  lastRunOrdinal: null,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  contextUsage: null,
+                  nativeMetadata: null,
+                  createdAt: now,
+                  updatedAt: now,
+                }),
+              resumeThread: ({
+                providerThread,
+              }: Parameters<ProviderAdapter.ProviderAdapterSessionRuntime["resumeThread"]>[0]) =>
+                Effect.succeed(providerThread),
+              startTurn: (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
+                Effect.sync(() => {
+                  startTurnCalls.push({
+                    text: turn.message.text,
+                    inlineContextLength: turn.inlineContextLength,
+                  });
+                }),
+            }) as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
+        ),
+    } as ProviderAdapter.ProviderAdapter["Service"];
+    const layerDatabase = SqlitePersistence.layerMemory;
+    const layer = Layer.mergeAll(
+      layerDatabase,
+      ProjectionStore.layer.pipe(
+        Layer.provide(NodeCrypto.layerDigest),
+        Layer.provide(layerDatabase),
+      ),
+      EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "fork-turn-context" },
+        ProviderAdapterRegistry.layerFromAdapters([testAdapter]),
+        {
+          databaseLayer: layerDatabase,
+          runEffectWorker: false,
+        },
+      ).pipe(
+        Layer.provide(
+          Layer.succeed(ForkTurnContext.ForkTurnContext, {
+            read: ({ userText }) =>
+              Effect.sync(() => {
+                forkContextReads.push(userText);
+                return `[Saved lessons]\n- Deploy via release-hub for ${userText}`;
+              }),
+          }),
+        ),
+      ),
+    );
+    return { layer, startTurnCalls, forkContextReads };
+  };
+
+  it.effect("injects ForkTurnContext on a fresh thread without pending handoffs", () => {
+    const { layer, startTurnCalls, forkContextReads } = makeForkContextLayer();
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make("thread:fork-context-fresh");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("fork-context-fresh:create"),
+        threadId,
+        projectId: ProjectId.make("project:fork-context-fresh"),
+        title: "Fresh thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("fork-context-fresh:send"),
+        threadId,
+        messageId: MessageId.make("fork-context-fresh:msg-1"),
+        text: "How is t3code released?",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+      assert.deepEqual(forkContextReads, ["How is t3code released?"]);
+      assert.lengthOf(startTurnCalls, 1);
+      assert.include(
+        startTurnCalls[0]!.text,
+        "[Saved lessons]\n- Deploy via release-hub for How is t3code released?",
+      );
+      assert.include(startTurnCalls[0]!.text, "How is t3code released?");
+      assert.isAbove(startTurnCalls[0]!.inlineContextLength ?? 0, 0);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "keeps bare manualResume failing with resume-unsupported when ForkTurnContext is present",
+    () => {
+      const { layer, startTurnCalls, forkContextReads } = makeForkContextLayer();
+      return Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const events = yield* EventSink.EventSinkV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = ThreadId.make("thread:fork-context-resume");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("fork-context-resume:create"),
+          threadId,
+          projectId: ProjectId.make("project:fork-context-resume"),
+          title: "Resume thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("fork-context-resume:first"),
+          threadId,
+          messageId: MessageId.make("fork-context-resume:msg-1"),
+          text: "First turn",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.drain();
+        assert.lengthOf(startTurnCalls, 1);
+
+        const afterFirst = yield* orchestrator.getThreadProjection(threadId);
+        const firstRun = afterFirst.runs[0]!;
+        const firstAttempt = afterFirst.attempts.find((attempt) => attempt.runId === firstRun.id)!;
+        const providerThread = afterFirst.providerThreads[0]!;
+        const now = yield* DateTime.now;
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make("fork-context-resume:turn-1"),
+              type: "provider-turn.updated",
+              threadId,
+              runId: firstRun.id,
+              nodeId: firstRun.rootNodeId!,
+              providerInstanceId: firstRun.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: ProviderTurnId.make("provider-turn:fork-context-resume:1"),
+                providerThreadId: providerThread.id,
+                nodeId: firstRun.rootNodeId!,
+                runAttemptId: firstAttempt.id,
+                ordinal: 1,
+                status: "completed",
+                nativeTurnRef: null,
+                startedAt: now,
+                completedAt: now,
+              },
+            },
+            {
+              id: EventId.make("fork-context-resume:run-1-interrupted"),
+              type: "run.updated",
+              threadId,
+              runId: firstRun.id,
+              occurredAt: now,
+              payload: { ...firstRun, status: "interrupted", completedAt: now },
+            },
+          ],
+        });
+
+        startTurnCalls.length = 0;
+        forkContextReads.length = 0;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("fork-context-resume:resume"),
+          threadId,
+          messageId: MessageId.make("fork-context-resume:msg-2"),
+          text: "",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          manualContinuationOfRunId: firstRun.id,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.drain();
+
+        const afterResume = yield* orchestrator.getThreadProjection(threadId);
+        const resumeRun = afterResume.runs.find((run) => run.id !== firstRun.id)!;
+        assert.equal(resumeRun.status, "failed");
+        assert.lengthOf(startTurnCalls, 0);
+        assert.lengthOf(forkContextReads, 0);
+        const failureItem = afterResume.turnItems.find(
+          (item) => item.runId === resumeRun.id && item.type === "error",
+        );
+        assert.isDefined(failureItem);
+        if (failureItem?.type === "error") {
+          assert.equal(failureItem.title, "Native resume is unavailable");
+        }
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });

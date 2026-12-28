@@ -3726,13 +3726,14 @@ export const layer: Layer.Layer<
             activeSideChatHandoff?.delivery === undefined ? undefined : pendingSideChatHandoff;
           const deferSideChatContext =
             activeSideChatHandoff !== undefined && (compact || slashCommand);
-          const forkContext = Option.isSome(forkTurnContext)
-            ? yield* forkTurnContext.value.read({
-                threadId: projection.thread.id,
-                projectId: projection.thread.projectId,
-                userText,
-              })
-            : "";
+          const forkContext =
+            Option.isSome(forkTurnContext) && !compact && !slashCommand
+              ? yield* forkTurnContext.value.read({
+                  threadId: projection.thread.id,
+                  projectId: projection.thread.projectId,
+                  userText,
+                })
+              : "";
           // Like history, the side chat context waits for a turn that sends a prompt.
           const sideChatContext =
             activeSideChatHandoff === undefined || deferSideChatContext
@@ -4038,9 +4039,15 @@ export const layer: Layer.Layer<
               }),
         ),
       );
-      const deliverySession = carriesPendingContext
-        ? makeDeliverySession(session, startWithHandoffs)
-        : session;
+      // ForkTurnContext injects via startWithHandoffs on fresh turns too, except bare native resumes and slash commands.
+      const deliversForkContext =
+        Option.isSome(forkTurnContext) &&
+        !slashCommand &&
+        !(manualResume && unsentResumeMessage === undefined);
+      const deliverySession =
+        carriesPendingContext || deliversForkContext
+          ? makeDeliverySession(session, startWithHandoffs)
+          : session;
       // Read last, so a steer edited or cancelled during startup is not sent as it was.
       const alone = { steers: [], promptText: userText, attachments: promptAttachments };
       const prompt =
