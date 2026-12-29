@@ -687,6 +687,42 @@ describe("model descriptions as notices", () => {
     );
     expect(live.models.map((model) => model.notice)).toEqual(["x0.12 credits", undefined]);
   });
+
+  it("disambiguates models that share a display name with their slug suffix", () => {
+    const snapshot = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings: decodeSettings({ agentId: "test-agent" }),
+      checkedAt: "2026-08-13T10:00:00.000Z",
+      inspection: { status: "ready", agentId: "test-agent", version: "1.0.0", distribution: "npx" },
+      probe: {
+        probe: {
+          instanceId: identity.instanceId,
+          ready: true,
+          icon: null,
+          authMethods: [],
+          models: [
+            { id: "hy4.1-flash", name: "Hy4.1 flash", description: "x0.00" },
+            { id: "hy4.1-flash-paid", name: "Hy4.1 flash", description: "x0.03" },
+            { id: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash", description: "x0.00" },
+            { id: "deepseek-v4.1-flash-sg", name: "DeepSeek-V4.1-Flash", description: "x0.11" },
+            { id: "unique-model", name: "Unique", description: null },
+          ],
+          currentModelId: "hy4.1-flash",
+          configOptions: [],
+          sessionManagement: noSessionManagement,
+        },
+        slashCommands: [],
+        skills: [],
+      },
+    });
+    expect(snapshot.models.map((model) => [model.slug, model.name])).toEqual([
+      ["hy4.1-flash", "Hy4.1 flash (flash)"],
+      ["hy4.1-flash-paid", "Hy4.1 flash (paid)"],
+      ["deepseek-v4.1-flash", "DeepSeek-V4.1-Flash (flash)"],
+      ["deepseek-v4.1-flash-sg", "DeepSeek-V4.1-Flash (sg)"],
+      ["unique-model", "Unique"],
+    ]);
+  });
 });
 
 describe("acpRegistryProbeTtlMs", () => {

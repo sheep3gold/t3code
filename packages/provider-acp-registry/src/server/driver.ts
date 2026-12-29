@@ -192,6 +192,23 @@ const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
   packageName: null,
 });
 
+// Agents may list paid and free variants under the same display name; their
+// slugs carry the only distinguishing part.
+function disambiguateModelNames(
+  models: ReadonlyArray<CollapsedAcpModel>,
+): ReadonlyArray<CollapsedAcpModel> {
+  const counts = new Map<string, number>();
+  for (const model of models) {
+    const key = model.name.toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return models.map((model) => {
+    if ((counts.get(model.name.toLowerCase()) ?? 0) < 2) return model;
+    const suffix = model.id.split(/[-_.]/u).filter(Boolean).pop() ?? model.id;
+    return { ...model, name: `${model.name} (${suffix})` };
+  });
+}
+
 function modelsFromDiscovery(
   discovery:
     | Pick<
@@ -203,7 +220,7 @@ function modelsFromDiscovery(
   previousModels: ReadonlyArray<ServerProviderModel> = [],
   modelDescriptionsAsNotices = false,
 ): ReadonlyArray<ServerProviderModel> {
-  const discovered = collapseThinkingVariants(discovery?.models ?? []);
+  const discovered = disambiguateModelNames(collapseThinkingVariants(discovery?.models ?? []));
   const configOptions = discovery?.configOptions ?? [];
   const capabilities =
     configOptions.length === 0
