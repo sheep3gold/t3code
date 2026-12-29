@@ -7970,4 +7970,98 @@ describe("ForkTurnContext delivery", () => {
       }).pipe(Effect.provide(layer));
     },
   );
+
+  it.effect(
+    "skips re-injecting ForkTurnContext on auto-retry turns for existing native threads",
+    () => {
+      const { layer, startTurnCalls, forkContextReads } = makeForkContextLayer();
+      return Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const events = yield* EventSink.EventSinkV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = ThreadId.make("thread:fork-context-auto-retry");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("fork-context-auto-retry:create"),
+          threadId,
+          projectId: ProjectId.make("project:fork-context-auto-retry"),
+          title: "Retry thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("fork-context-auto-retry:first"),
+          threadId,
+          messageId: MessageId.make("fork-context-auto-retry:msg-1"),
+          text: "First turn",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.drain();
+        const afterFirst = yield* orchestrator.getThreadProjection(threadId);
+        const firstRun = afterFirst.runs[0]!;
+        const firstAttempt = afterFirst.attempts.find((attempt) => attempt.runId === firstRun.id)!;
+        const providerThread = afterFirst.providerThreads[0]!;
+        const now = yield* DateTime.now;
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make("fork-context-auto-retry:turn-1"),
+              type: "provider-turn.updated",
+              threadId,
+              runId: firstRun.id,
+              nodeId: firstRun.rootNodeId!,
+              providerInstanceId: firstRun.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: ProviderTurnId.make("provider-turn:fork-context-auto-retry:1"),
+                providerThreadId: providerThread.id,
+                nodeId: firstRun.rootNodeId!,
+                runAttemptId: firstAttempt.id,
+                ordinal: 1,
+                status: "completed",
+                nativeTurnRef: null,
+                startedAt: now,
+                completedAt: now,
+              },
+            },
+            {
+              id: EventId.make("fork-context-auto-retry:run-1-failed"),
+              type: "run.updated",
+              threadId,
+              runId: firstRun.id,
+              occurredAt: now,
+              payload: { ...firstRun, status: "failed", completedAt: now },
+            },
+          ],
+        });
+
+        startTurnCalls.length = 0;
+        forkContextReads.length = 0;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`auto-retry:1:${firstRun.id}`),
+          threadId,
+          messageId: MessageId.make(`auto-retry:1:${firstRun.id}`),
+          text: "Continue where you left off.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "server",
+        });
+        yield* worker.drain();
+        assert.lengthOf(forkContextReads, 0);
+        assert.lengthOf(startTurnCalls, 1);
+        assert.notInclude(startTurnCalls[0]!.text, "[Saved lessons]");
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });

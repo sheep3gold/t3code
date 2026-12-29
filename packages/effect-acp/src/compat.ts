@@ -377,6 +377,11 @@ export type SessionUpdate =
       readonly _meta?: Meta;
     }
   | {
+      readonly sessionUpdate: "cursor_update";
+      readonly cursorId?: string;
+      readonly _meta?: Meta;
+    }
+  | {
       readonly sessionUpdate: "notice";
       readonly severity: string;
       readonly title: string;

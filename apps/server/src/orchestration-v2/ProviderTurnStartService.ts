@@ -3726,8 +3726,11 @@ export const layer: Layer.Layer<
             activeSideChatHandoff?.delivery === undefined ? undefined : pendingSideChatHandoff;
           const deferSideChatContext =
             activeSideChatHandoff !== undefined && (compact || slashCommand);
+          const isAutoRetryContinuation =
+            run.userMessageId.startsWith("auto-retry:") &&
+            (turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1);
           const forkContext =
-            Option.isSome(forkTurnContext) && !compact && !slashCommand
+            Option.isSome(forkTurnContext) && !compact && !slashCommand && !isAutoRetryContinuation
               ? yield* forkTurnContext.value.read({
                   threadId: projection.thread.id,
                   projectId: projection.thread.projectId,

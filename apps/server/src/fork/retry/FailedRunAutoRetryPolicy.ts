@@ -19,6 +19,46 @@ export const AUTO_RETRY_OUTPUT_ITEM_TYPES = ["assistant_message"] as const satis
   OrchestrationV2TurnItem["type"]
 >;
 
+const NON_RETRYABLE_FAILURE_CODES: ReadonlySet<string> = new Set([
+  "blocking_limit",
+  "prompt_too_long",
+  "rapid_refill_breaker",
+  "compaction_failed",
+  "image_error",
+  "budget_exhausted",
+  "malformed_tool_use_exhausted",
+  "structured_output_retry_exhausted",
+  "tool_deferred_unavailable",
+  "api_error_400",
+  "api_error_401",
+  "api_error_403",
+  "api_error_413",
+  "api_error_422",
+  "MODEL_CONTEXT_EXCEEDED",
+  "context_length_exceeded",
+  "model_context_window_exceeded",
+]);
+
+const NON_RETRYABLE_FAILURE_MESSAGE =
+  /\b(?:MODEL_CONTEXT_EXCEEDED|context_exceeded|context_length_exceeded|model_context_window_exceeded|prompt_too_long)\b|prompt (?:is too long|exceeds the model(?:'s)? context window)|context window (?:limit|exceeded)|automatic compaction failed|\bretryable=false\b|\[1308\]|\[1310\]|已达到[^。.\n]*使用上限|\b(?:usage limit reached|quota exceeded|rate limit reached)\b/iu;
+
+function isPermanentFailure(failure: OrchestrationV2ProviderFailure): boolean {
+  return (
+    (failure.code !== null && NON_RETRYABLE_FAILURE_CODES.has(failure.code)) ||
+    NON_RETRYABLE_FAILURE_MESSAGE.test(failure.message)
+  );
+}
+
+function isSyntheticDynamicTool(item: OrchestrationV2TurnItem): boolean {
+  if (item.type !== "dynamic_tool") return false;
+  const label = item.toolName ?? item.title ?? "";
+  return (
+    label.startsWith("Unsupported ACP update:") ||
+    label === "Action required" ||
+    label === "Compact context"
+  );
+}
+
 /**
  * True when the run ended without any reply or tool call. Reasoning alone does
  * not count: it streams before a provider persists the turn.
@@ -30,6 +70,8 @@ export function failedBeforeAnyOutput(
   return !turnItems.some(
     (item) =>
       item.runId === run.id &&
+      item.toolNonExecutionKind === undefined &&
+      !isSyntheticDynamicTool(item) &&
       (
         [...AUTO_RETRY_PROGRESS_ITEM_TYPES, ...AUTO_RETRY_OUTPUT_ITEM_TYPES] as ReadonlyArray<
           OrchestrationV2TurnItem["type"]
@@ -43,6 +85,7 @@ export function isTransientFailure(failure: OrchestrationV2ProviderFailure | nul
   if (failure === null || failure.retryable === false) return false;
   if (failure.class === "usage_limit") return false;
   if (failure.class === "permission_error" || failure.class === "validation_error") return false;
+  if (isPermanentFailure(failure)) return false;
   if (failure.retryable === true) return true;
   if (failure.class === "transport_error") return true;
   // An uncoded provider error is usually a local guard, not an API failure.
@@ -63,6 +106,7 @@ export function isDelayedAutoRetryFailure(failure: OrchestrationV2ProviderFailur
     failure.class === "validation_error"
   )
     return false;
+  if (isPermanentFailure(failure)) return false;
   return PROXY_NODE_BLOCK.test(failure.message);
 }
 
@@ -83,6 +127,7 @@ export function retryLineage(
         item.runId === run.id &&
         item.status === "completed" &&
         item.toolNonExecutionKind === undefined &&
+        !isSyntheticDynamicTool(item) &&
         AUTO_RETRY_PROGRESS_ITEM_TYPES.some((type) => type === item.type) &&
         (item.type !== "command_execution" ||
           ((item.exitCode === undefined || item.exitCode === 0) &&

@@ -29,6 +29,7 @@ import {
   MAX_AUTO_RETRY_ATTEMPTS,
   startFailedRunAutoRetry,
 } from "./FailedRunAutoRetry.ts";
+import { failedBeforeAnyOutput } from "./FailedRunAutoRetryPolicy.ts";
 
 type Projection = Parameters<typeof autoRetryCommand>[0];
 
@@ -169,6 +170,20 @@ describe("FailedRunAutoRetry", () => {
     expect(isTransientFailure({ ...apiError, class: "permission_error" })).toBe(false);
     expect(isTransientFailure({ ...apiError, class: "validation_error" })).toBe(false);
     expect(isTransientFailure(null)).toBe(false);
+    for (const permanent of [
+      { ...apiError, code: "blocking_limit", message: "Claude stopped." },
+      { ...apiError, code: "prompt_too_long", message: "Claude stopped." },
+      { ...apiError, code: "api_error_400", message: "Bad request." },
+      { ...apiError, code: "-32603", message: "MODEL_CONTEXT_EXCEEDED: exceeded window" },
+      {
+        ...apiError,
+        code: "-32603",
+        message: "[1308][已达到 5 小时的使用上限。您的限额将在 2026-12-29 04:41:29 重置。]",
+      },
+    ] satisfies ReadonlyArray<OrchestrationV2ProviderFailure>) {
+      expect(isTransientFailure(permanent)).toBe(false);
+      expect(isDelayedAutoRetryFailure(permanent)).toBe(false);
+    }
   });
 
   it("continues the latest failed run with a deterministic first attempt", () => {
@@ -455,6 +470,9 @@ describe("FailedRunAutoRetry", () => {
     { exitCode: 1 },
     { outputIndicatesFailure: true },
     { toolNonExecutionKind: "denied" },
+    { type: "dynamic_tool", toolName: "Unsupported ACP update: cursor_update" },
+    { type: "dynamic_tool", title: "Action required" },
+    { type: "dynamic_tool", title: "Compact context" },
     { type: "assistant_message", text: "Let me try again." },
     { type: "reasoning", text: "Thinking" },
     { type: "user_message" },
@@ -476,6 +494,18 @@ describe("FailedRunAutoRetry", () => {
       ).toBeNull();
     },
   );
+
+  it("treats synthetic dynamic tools as non-output when checking replay eligibility", () => {
+    const failed = run("run-2", 2, "failed");
+    for (const overrides of [
+      { type: "dynamic_tool", toolName: "Unsupported ACP update: cursor_update" },
+      { type: "dynamic_tool", title: "Action required" },
+      { type: "dynamic_tool", title: "Compact context" },
+      { type: "dynamic_tool", toolNonExecutionKind: "denied" },
+    ] satisfies ReadonlyArray<Partial<OrchestrationV2TurnItem>>) {
+      expect(failedBeforeAnyOutput(failed, [progressItem(failed, overrides)])).toBe(true);
+    }
+  });
 
   it("does not reset for successful work in an earlier run", () => {
     const earlier = run("run-1", 1, "failed");

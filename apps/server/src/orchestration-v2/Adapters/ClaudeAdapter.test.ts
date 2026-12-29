@@ -8813,10 +8813,71 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         if (terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, expectedClass);
         assert.equal(terminal.failure.code, "blocking_limit");
+        assert.equal(terminal.failure.retryable, expectedClass === "provider_error" ? false : null);
         assert.include(terminal.failure.message, expectedMessage);
         if (expectedClass === "provider_error")
           assert.include(terminal.failure.message, "/compact");
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    {
+      name: "applies custom model contextWindowTokens",
+      environment: {},
+      userSettings: undefined,
+      expectedWindow: 200_000,
+      expectedEnv: "200000",
+    },
+    {
+      name: "respects DISABLE_AUTO_COMPACT",
+      environment: { DISABLE_AUTO_COMPACT: "1" },
+      userSettings: undefined,
+      expectedWindow: undefined,
+      expectedEnv: undefined,
+    },
+    {
+      name: "defers to explicit settings.json autoCompactWindow",
+      environment: {},
+      userSettings: '{"autoCompactWindow":400000}',
+      expectedWindow: undefined,
+      expectedEnv: undefined,
+    },
+  ])("custom model autoCompactWindow fallback ($name)", (row) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-custom-cw-" });
+      const project = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-custom-cw-" });
+      if (row.userSettings !== undefined) {
+        yield* fileSystem.writeFileString(path.join(home, "settings.json"), row.userSettings);
+      }
+      const settings = {
+        ...DEFAULT_CLAUDE_SETTINGS,
+        autoCompactWindow: "",
+        homePath: home,
+        customModels: [{ slug: "auto", name: "Auto", contextWindowTokens: 200_000 }],
+      };
+      const h = yield* makeClaudeHarness({
+        settings,
+        environment: row.environment,
+        runtimePolicy: { cwd: project },
+        modelSelection: { ...CLAUDE_TEST_MODEL_SELECTION, model: "auto" },
+      });
+      yield* h.startTurn("Continue.");
+      yield* h.claude.emitAll([F.result({ result: "Done." })]);
+      yield* h.awaitTerminal(1);
+      const opened = h.claude.latestOptions();
+      const sdkSettings =
+        typeof opened?.settings === "object" && opened.settings !== null ? opened.settings : {};
+      assert.equal(Reflect.get(sdkSettings, "autoCompactWindow"), row.expectedWindow);
+      const env = Reflect.get(sdkSettings, "env");
+      assert.equal(
+        typeof env === "object" && env !== null
+          ? Reflect.get(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW")
+          : undefined,
+        row.expectedEnv,
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   // Fork: the model gateway's `auto` names the deployment it picked on every response.

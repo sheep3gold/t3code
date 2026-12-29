@@ -264,6 +264,7 @@ import {
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   resolveClaudeCatalogContextWindowTokens,
+  resolveClaudeCatalogModel,
   type ClaudeModelCatalog,
   getClaudeCatalogModelCapabilities,
   resolveClaudeModelSlug,
@@ -3068,6 +3069,7 @@ export function makeClaudeQueryOptions(input: {
   readonly workspace?: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"];
   readonly attachmentsDir?: string;
   readonly settings?: ClaudeSettings;
+  readonly defaultAutoCompactWindow?: string;
   readonly promptSuggestions?: boolean;
   readonly sdkSettings?: string | ClaudeSdkSettings;
   readonly environment?: NodeJS.ProcessEnv;
@@ -3145,9 +3147,11 @@ export function makeClaudeQueryOptions(input: {
         ? ({ ...input.sdkSettings, ...selectionSettings } as ClaudeSdkSettings)
         : selectionSettings;
   const autoCompactWindow =
-    input.settings?.autoCompactWindow === undefined || input.settings.autoCompactWindow.length === 0
-      ? undefined
-      : input.settings.autoCompactWindow;
+    input.settings?.autoCompactWindow !== undefined && input.settings.autoCompactWindow.length > 0
+      ? input.settings.autoCompactWindow
+      : input.defaultAutoCompactWindow !== undefined && input.defaultAutoCompactWindow.length > 0
+        ? input.defaultAutoCompactWindow
+        : undefined;
   const compactQuerySettings =
     autoCompactWindow === undefined
       ? querySettings
@@ -6167,6 +6171,19 @@ function claudeRewrittenVersion(
     : undefined;
 }
 
+const NON_RETRYABLE_CLAUDE_TERMINAL_REASONS: ReadonlySet<
+  NonNullable<SDKResultMessage["terminal_reason"]>
+> = new Set([
+  "blocking_limit",
+  "prompt_too_long",
+  "rapid_refill_breaker",
+  "image_error",
+  "budget_exhausted",
+  "malformed_tool_use_exhausted",
+  "structured_output_retry_exhausted",
+  "tool_deferred_unavailable",
+]);
+
 /** T3's own wording names Claude already, and so does some of Claude Code's. */
 const claudeQuoteSource = (text: string) => (/^\s*Claude\b/.test(text) ? undefined : "Claude Code");
 
@@ -6257,6 +6274,16 @@ function providerFailureFromResult(
         )
       : undefined;
   const text = listedError ?? structuredError ?? failureHint ?? message.result;
+  const nonRetryable =
+    creditsRequired ||
+    (failureClass !== "usage_limit" &&
+      ((apiErrorStatus !== null &&
+        apiErrorStatus >= 400 &&
+        apiErrorStatus < 500 &&
+        apiErrorStatus !== 408 &&
+        apiErrorStatus !== 429) ||
+        (message.terminal_reason != null &&
+          NON_RETRYABLE_CLAUDE_TERMINAL_REASONS.has(message.terminal_reason))));
   return makeProviderFailure({
     message: text,
     quotedFrom:
@@ -6266,7 +6293,12 @@ function providerFailureFromResult(
         ? (message.terminal_reason ?? "sdk_result_error")
         : `api_error_${apiErrorStatus}`,
     class: failureClass,
-    retryable: !creditsRequired && (apiErrorStatus === 429 || apiErrorStatus === 529) ? true : null,
+    retryable:
+      !creditsRequired && (apiErrorStatus === 429 || apiErrorStatus === 529)
+        ? true
+        : nonRetryable
+          ? false
+          : null,
     resetAt: resetAt ?? null,
   });
 }
@@ -7487,71 +7519,106 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     Effect.provideService(Path.Path, path),
   );
 
+  const customModelAutoCompactWindow = (
+    modelSelection: ModelSelection,
+    catalog: ClaudeModelCatalog | undefined,
+  ): string | undefined => {
+    if (catalog === undefined) return undefined;
+    const entry = resolveClaudeCatalogModel(catalog, modelSelection.model);
+    if (entry?.model.isCustom !== true) return undefined;
+    const tokens = entry.runtime.fixedContextWindowTokens;
+    return typeof tokens === "number" &&
+      Number.isFinite(tokens) &&
+      tokens >= 100_000 &&
+      tokens <= 1_000_000
+      ? String(Math.round(tokens))
+      : undefined;
+  };
+
+  const resolveAutoCompactWindowState = Effect.fn("ClaudeAdapter.resolveAutoCompactWindowState")(
+    function* (
+      cwd: string | null,
+      modelSelection: ModelSelection,
+      launchArgSettings: ClaudeSdkSettings | undefined,
+      catalog?: ClaudeModelCatalog,
+    ): Effect.fn.Return<{
+      readonly window: string;
+      readonly source: "explicit" | "custom_model" | "none";
+    }> {
+      const launchEnvString = (name: string) => {
+        const value = launchArgSettings?.env?.[name];
+        return typeof value === "string" ? value : undefined;
+      };
+      // Launch flags have highest precedence; return early without touching disk when compaction is off.
+      if (
+        isClaudeEnvTruthy(launchEnvString("DISABLE_COMPACT")) ||
+        isClaudeEnvTruthy(launchEnvString("DISABLE_AUTO_COMPACT")) ||
+        launchArgSettings?.autoCompactEnabled === false
+      ) {
+        return { window: "", source: "none" };
+      }
+      const { contents, readEnv } = yield* readSettingsSnapshot(cwd, launchArgSettings);
+      // With auto-compaction off Claude never compacts, so there is no threshold to report.
+      if (
+        isClaudeEnvTruthy(readEnv("DISABLE_COMPACT")) ||
+        isClaudeEnvTruthy(readEnv("DISABLE_AUTO_COMPACT"))
+      ) {
+        return { window: "", source: "none" };
+      }
+      const compactSources = [
+        launchArgSettings,
+        ...contents.map((raw) => Option.getOrUndefined(decodeClaudeCompactSettings(raw))),
+      ];
+      const explicitEnabled = compactSources.find(
+        (entry) => typeof entry?.autoCompactEnabled === "boolean",
+      );
+      if (explicitEnabled?.autoCompactEnabled === false) return { window: "", source: "none" };
+      if (adapterOptions.settings.autoCompactWindow !== "") {
+        return { window: adapterOptions.settings.autoCompactWindow, source: "explicit" };
+      }
+      const validWindow = (value: unknown) => {
+        const selected = Option.getOrUndefined(decodeClaudeCompactWindow(value));
+        return typeof selected === "number" && selected >= 100_000 && selected <= 1_000_000
+          ? String(selected)
+          : undefined;
+      };
+      // Claude gives CLAUDE_CODE_AUTO_COMPACT_WINDOW precedence over the autoCompactWindow keys.
+      const envValue = readEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
+      const envWindow =
+        envValue === undefined ? undefined : validWindow(parseClaudeEnvTokenCount(envValue));
+      if (envWindow !== undefined) return { window: envWindow, source: "explicit" };
+      const model = compileClaudeModelSelection(modelSelection).apiModelId.replace(/\[1m\]$/i, "");
+      const windowFrom = (settings: unknown) => {
+        if (typeof settings !== "object" || settings === null) return undefined;
+        const models = Reflect.get(settings, "modelSettings");
+        const modelSetting =
+          typeof models === "object" && models !== null ? Reflect.get(models, model) : undefined;
+        const modelWindow =
+          typeof modelSetting === "object" && modelSetting !== null
+            ? Reflect.get(modelSetting, "autoCompactWindow")
+            : undefined;
+        return modelWindow === "auto"
+          ? ""
+          : (validWindow(modelWindow) ?? validWindow(Reflect.get(settings, "autoCompactWindow")));
+      };
+      for (const entry of compactSources) {
+        const value = windowFrom(entry);
+        if (value !== undefined) return { window: value, source: "explicit" };
+      }
+      const customWindow = customModelAutoCompactWindow(modelSelection, catalog);
+      if (customWindow !== undefined) return { window: customWindow, source: "custom_model" };
+      return { window: "", source: "none" };
+    },
+  );
+
   const resolveAutoCompactWindow = Effect.fn("ClaudeAdapter.resolveAutoCompactWindow")(function* (
     cwd: string | null,
     modelSelection: ModelSelection,
     launchArgSettings: ClaudeSdkSettings | undefined,
+    catalog?: ClaudeModelCatalog,
   ) {
-    const launchEnvString = (name: string) => {
-      const value = launchArgSettings?.env?.[name];
-      return typeof value === "string" ? value : undefined;
-    };
-    // Launch flags have highest precedence; return early without touching disk when compaction is off.
-    if (
-      isClaudeEnvTruthy(launchEnvString("DISABLE_COMPACT")) ||
-      isClaudeEnvTruthy(launchEnvString("DISABLE_AUTO_COMPACT")) ||
-      launchArgSettings?.autoCompactEnabled === false
-    ) {
-      return "";
-    }
-    const { contents, readEnv } = yield* readSettingsSnapshot(cwd, launchArgSettings);
-    // With auto-compaction off Claude never compacts, so there is no threshold to report.
-    if (
-      isClaudeEnvTruthy(readEnv("DISABLE_COMPACT")) ||
-      isClaudeEnvTruthy(readEnv("DISABLE_AUTO_COMPACT"))
-    ) {
-      return "";
-    }
-    const compactSources = [
-      launchArgSettings,
-      ...contents.map((raw) => Option.getOrUndefined(decodeClaudeCompactSettings(raw))),
-    ];
-    const explicitEnabled = compactSources.find(
-      (entry) => typeof entry?.autoCompactEnabled === "boolean",
-    );
-    if (explicitEnabled?.autoCompactEnabled === false) return "";
-    if (adapterOptions.settings.autoCompactWindow !== "")
-      return adapterOptions.settings.autoCompactWindow;
-    const validWindow = (value: unknown) => {
-      const selected = Option.getOrUndefined(decodeClaudeCompactWindow(value));
-      return typeof selected === "number" && selected >= 100_000 && selected <= 1_000_000
-        ? String(selected)
-        : undefined;
-    };
-    // Claude gives CLAUDE_CODE_AUTO_COMPACT_WINDOW precedence over the autoCompactWindow keys.
-    const envValue = readEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
-    const envWindow =
-      envValue === undefined ? undefined : validWindow(parseClaudeEnvTokenCount(envValue));
-    if (envWindow !== undefined) return envWindow;
-    const model = compileClaudeModelSelection(modelSelection).apiModelId.replace(/\[1m\]$/i, "");
-    const windowFrom = (settings: unknown) => {
-      if (typeof settings !== "object" || settings === null) return undefined;
-      const models = Reflect.get(settings, "modelSettings");
-      const modelSetting =
-        typeof models === "object" && models !== null ? Reflect.get(models, model) : undefined;
-      const modelWindow =
-        typeof modelSetting === "object" && modelSetting !== null
-          ? Reflect.get(modelSetting, "autoCompactWindow")
-          : undefined;
-      return modelWindow === "auto"
-        ? ""
-        : (validWindow(modelWindow) ?? validWindow(Reflect.get(settings, "autoCompactWindow")));
-    };
-    for (const entry of compactSources) {
-      const value = windowFrom(entry);
-      if (value !== undefined) return value;
-    }
-    return "";
+    return (yield* resolveAutoCompactWindowState(cwd, modelSelection, launchArgSettings, catalog))
+      .window;
   });
 
   const userInvocableSkills = (cwd: string | null, hookSkills?: Set<string>) =>
@@ -17351,6 +17418,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
+          const autoCompactState = yield* resolveAutoCompactWindowState(
+            turnInput.runtimePolicy.cwd,
+            turnInput.modelSelection,
+            launchArgSettings,
+            catalog,
+          );
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -17365,6 +17438,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : { workspace: turnInput.runtimePolicy.workspace }),
             attachmentsDir,
             settings: adapterOptions.settings,
+            ...(autoCompactState.source === "custom_model"
+              ? { defaultAutoCompactWindow: autoCompactState.window }
+              : {}),
             promptSuggestions,
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
@@ -17958,6 +18034,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               querySession.settingsCwd,
               turnInput.modelSelection,
               querySession.launchArgSettings,
+              turnCatalog,
             );
             const context: ActiveClaudeTurnContext = {
               input:
