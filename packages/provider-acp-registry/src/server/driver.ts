@@ -143,9 +143,10 @@ export function updateAcpRegistryEnrichmentCache(input: {
   readonly cache: AcpRegistryEnrichmentCache;
   readonly configuration: AcpRegistryLiveConfiguration;
   readonly customModels: ReadonlyArray<CustomModelSetting>;
+  readonly modelDescriptionsAsNotices?: boolean;
   readonly now: number;
 }): AcpRegistryEnrichmentCache {
-  const { cache, configuration, customModels, now } = input;
+  const { cache, configuration, customModels, modelDescriptionsAsNotices = false, now } = input;
   if (cache.entry === null) {
     // Only a live catalog update advances the epoch; options-only updates must not discard an in-flight probe.
     return configuration.models.length > 0 ? { ...cache, generation: cache.generation + 1 } : cache;
@@ -154,6 +155,8 @@ export function updateAcpRegistryEnrichmentCache(input: {
     cache.entry.provider,
     configuration,
     customModels,
+    cache.entry.provider.models,
+    modelDescriptionsAsNotices,
   );
   if (Equal.equals(provider, cache.entry.provider)) return cache;
   const catalogChanged = !Equal.equals(
@@ -198,6 +201,7 @@ function modelsFromDiscovery(
     | undefined,
   customModels: ReadonlyArray<CustomModelSetting>,
   previousModels: ReadonlyArray<ServerProviderModel> = [],
+  modelDescriptionsAsNotices = false,
 ): ReadonlyArray<ServerProviderModel> {
   const discovered = collapseThinkingVariants(discovery?.models ?? []);
   const configOptions = discovery?.configOptions ?? [];
@@ -250,13 +254,18 @@ function modelsFromDiscovery(
             capabilities,
           },
         ]
-      : discovered.map((model) => ({
-          slug: model.id,
-          name: model.name,
-          isCustom: false,
-          ...(model.id === currentModelId ? { isDefault: true } : {}),
-          capabilities: capabilitiesFor(model),
-        }));
+      : discovered.map((model) => {
+          const notice =
+            modelDescriptionsAsNotices && model.description ? model.description.trim() : undefined;
+          return {
+            slug: model.id,
+            name: model.name,
+            isCustom: false,
+            ...(notice ? { notice } : {}),
+            ...(model.id === currentModelId ? { isDefault: true } : {}),
+            capabilities: capabilitiesFor(model),
+          };
+        });
   return providerModelsFromSettings(builtInModels, customModels, capabilities);
 }
 
@@ -379,7 +388,12 @@ function baseSnapshot(
     },
     ...(input.message ? { message: input.message } : {}),
     models: withAudioInput(
-      modelsFromDiscovery(input.probe?.probe, input.settings.customModels),
+      modelsFromDiscovery(
+        input.probe?.probe,
+        input.settings.customModels,
+        [],
+        input.settings.modelDescriptionsAsNotices,
+      ),
       input.probe?.supportsAudioInput === true,
     ),
     ...(input.probe === undefined
@@ -413,6 +427,7 @@ export function applyAcpRegistryLiveConfiguration(
   configuration: AcpRegistryLiveConfiguration,
   customModels: ReadonlyArray<CustomModelSetting>,
   previousModels: ReadonlyArray<ServerProviderModel> = provider.models,
+  modelDescriptionsAsNotices = false,
 ): ServerProvider {
   const { message: _staleProbeMessage, ...snapshot } = provider;
   // session/load may omit models (Kimi returns `{}`); keep the probed list
@@ -443,7 +458,7 @@ export function applyAcpRegistryLiveConfiguration(
           const baseEntry = {
             id: model.slug,
             name: model.name,
-            description: null,
+            description: modelDescriptionsAsNotices ? (model.notice ?? null) : null,
           };
           // If the collapsed model had the synthetic Thinking toggle,
           // infer the raw `,thinking` variant was present in the original probe.
@@ -474,6 +489,7 @@ export function applyAcpRegistryLiveConfiguration(
             discovery,
             customModels,
             previousModels.filter((model) => !model.isCustom),
+            modelDescriptionsAsNotices,
           ),
       configuration.supportsAudioInput === true,
     ),
@@ -805,7 +821,13 @@ export const AcpRegistryDriver: ProviderDriver<
         yield* learnedModelOptions.learn(reported.modelId, reported.options, "live");
       }
       return withAcpRegistryLearnedModelOptions(
-        applyAcpRegistryLiveConfiguration(provider, configuration, effectiveConfig.customModels),
+        applyAcpRegistryLiveConfiguration(
+          provider,
+          configuration,
+          effectiveConfig.customModels,
+          provider.models,
+          effectiveConfig.modelDescriptionsAsNotices,
+        ),
         yield* learnedModelOptions.get,
       );
     });
@@ -1263,6 +1285,7 @@ export const AcpRegistryDriver: ProviderDriver<
                         cache,
                         configuration,
                         customModels: effectiveConfig.customModels,
+                        modelDescriptionsAsNotices: effectiveConfig.modelDescriptionsAsNotices,
                         now,
                       }),
                     );

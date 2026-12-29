@@ -20,6 +20,7 @@ export type ThinkingSupport = "none" | "toggle" | "always";
 export interface CollapsedAcpModel {
   readonly id: string;
   readonly name: string;
+  readonly description?: string | null;
   readonly thinking: ThinkingSupport;
   readonly reasoningEffort?: ProviderOptionDescriptor | null;
 }
@@ -44,6 +45,7 @@ export function collapseThinkingVariants(
       collapsed.set(model.id, {
         id: model.id,
         name: model.name,
+        ...(model.description !== undefined ? { description: model.description } : {}),
         thinking,
         ...(model.reasoningEffort !== undefined ? { reasoningEffort: model.reasoningEffort } : {}),
       });
@@ -53,6 +55,7 @@ export function collapseThinkingVariants(
     collapsed.set(base, {
       id: base,
       name: model.name.replace(THINKING_NAME_SUFFIX, "") || base,
+      ...(model.description !== undefined ? { description: model.description } : {}),
       thinking: "always",
       ...(model.reasoningEffort !== undefined ? { reasoningEffort: model.reasoningEffort } : {}),
     });
