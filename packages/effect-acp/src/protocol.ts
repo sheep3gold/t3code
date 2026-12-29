@@ -179,6 +179,14 @@ const backgroundSnapshot = Schema.optionalKey(
     ),
   ),
 );
+const idleStateError = Schema.Union([
+  AcpSchema.Error,
+  Schema.Struct({
+    message: Schema.String,
+    code: Schema.optionalKey(Schema.Number),
+    data: Schema.optionalKey(Schema.Unknown),
+  }),
+]);
 // Agent-specific shapes the generated schemas reject, tried before them for these update kinds.
 const sessionUpdateExtensions = [
   {
@@ -191,7 +199,7 @@ const sessionUpdateExtensions = [
         state: Schema.Literal("idle"),
         stopReason: Schema.optionalKey(Schema.NullOr(AcpSchema.StopReason)),
         usage: Schema.optionalKey(Schema.NullOr(AcpSchema.Usage)),
-        error: Schema.optionalKey(Schema.NullOr(AcpSchema.Error)),
+        error: Schema.optionalKey(Schema.NullOr(idleStateError)),
         background: backgroundSnapshot,
         _meta: AcpSchema.UpdateSessionNotification.fields._meta,
       }),

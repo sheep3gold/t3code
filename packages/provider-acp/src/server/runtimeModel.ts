@@ -1784,10 +1784,16 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
       break;
     }
     case "_t3_unknown": {
-      events.push({
-        _tag: "UnknownUpdate",
-        updateType: boundedContentMetadata(upd.originalSessionUpdate, 128) || "unknown",
-      });
+      const updateType = boundedContentMetadata(upd.originalSessionUpdate, 128) || "unknown";
+      // Protocol metadata updates carry no user-facing tool action.
+      if (
+        updateType === "cursor_update" ||
+        updateType === "token_usage" ||
+        updateType === "replay_complete"
+      ) {
+        break;
+      }
+      events.push({ _tag: "UnknownUpdate", updateType });
       break;
     }
     default:

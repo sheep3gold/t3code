@@ -982,6 +982,84 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it("classifies ZCode quota and context-overflow ACP errors", () => {
+    const contextV1 = acpRegistryPromptFailure(
+      "zcode",
+      acpRequestError({
+        code: -32603,
+        message: "ZCode turn failed: request failed",
+        data: {
+          type: "zcode_turn_failed",
+          code: "MODEL_CONTEXT_EXCEEDED",
+          reason: "context_exceeded",
+          retryable: false,
+        },
+      }),
+    );
+    assert.equal(contextV1.class, "provider_error");
+    assert.equal(contextV1.retryable, false);
+
+    const contextV2 = acpRegistryPromptFailure(
+      "zcode",
+      acpRequestError({
+        code: -32603,
+        message: "MODEL_CONTEXT_EXCEEDED Model request exceeded the provider context window.",
+      }),
+    );
+    assert.equal(contextV2.class, "provider_error");
+    assert.equal(contextV2.retryable, false);
+
+    const quota = acpRegistryPromptFailure(
+      "zcode",
+      acpRequestError({
+        code: -32603,
+        message:
+          "ZCode turn failed: [1308][已达到 5 小时的使用上限。您的限额将在 2026-12-29 04:41:29 重置。]",
+        data: { type: "zcode_turn_failed", statusCode: 429, reason: "rate_limited" },
+      }),
+    );
+    assert.equal(quota.class, "usage_limit");
+    assert.equal(quota.resetAt, "2026-12-28T20:41:29.000Z");
+  });
+
+  it.effect("ignores cursor_update and token_usage metadata updates without tool items", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("metadataUpdates.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate({
+              sessionUpdate: "cursor_update",
+              cursorId: "after:msg-1",
+            } as never);
+            yield* ctrl.emitSessionUpdate({
+              sessionUpdate: "_t3_unknown",
+              originalSessionUpdate: "token_usage",
+              raw: { sessionUpdate: "token_usage", used: 10 },
+            } as never);
+            yield* ctrl.emitSessionUpdate({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "ok" },
+            });
+            return { stopReason: "end_turn" as const };
+          }),
+        },
+      });
+      yield* acp.thread.turn("hello");
+      assert.isTrue(
+        acp.items().some((item) => item.type === "assistant_message" && item.text.includes("ok")),
+      );
+      assert.isFalse(
+        acp
+          .items()
+          .some(
+            (item) =>
+              item.type === "dynamic_tool" &&
+              (item.toolName?.startsWith("Unsupported ACP update:") ?? false),
+          ),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     {
       modeIds: "plain",

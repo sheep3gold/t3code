@@ -1262,6 +1262,87 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
     }),
   );
 
+  it.effect("preserves ACP v2 idle errors without code and keeps background snapshots", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const acp = yield* AcpClient.make(stdio);
+      const error = { message: "MODEL_CONTEXT_EXCEEDED: prompt exceeded window" };
+      const background = [{ type: "terminal", terminalId: "term-1" }];
+      const prompt = yield* acp.agent
+        .prompt({ sessionId: "idle-error-nocode", prompt: [{ type: "text", text: "Hello" }] })
+        .pipe(Effect.forkScoped);
+      const request = yield* decodePromptRequestLine(yield* Queue.take(output));
+      yield* Queue.offer(
+        input,
+        concatBytes([
+          yield* encodeJsonl(jsonRpcResponse(Schema.Unknown), {
+            jsonrpc: "2.0",
+            id: request.id,
+            result: { messageId: `user-${request.id}` },
+          }),
+          yield* encodeJsonl(SessionUpdateNotification, {
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: {
+              sessionId: "idle-error-nocode",
+              update: {
+                sessionUpdate: "state_update",
+                state: "idle",
+                stopReason: "error",
+                error,
+                background,
+              },
+            },
+          }),
+        ]),
+      );
+      assert.deepEqual(yield* Fiber.join(prompt), {
+        stopReason: "error",
+        error: { code: -32603, message: error.message },
+      });
+    }),
+  );
+
+  it.effect("passes cursor_update through instead of wrapping it as _t3_unknown", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const scope = yield* Scope.make();
+      const acp = yield* AcpClient.make(stdio).pipe(Effect.provideService(Scope.Scope, scope));
+      const initializeFiber = yield* acp.agent
+        .initialize({ protocolVersion: 2, clientCapabilities: {} })
+        .pipe(Effect.forkScoped);
+      const initializeRequest = yield* Queue.take(output).pipe(
+        Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(InitializeRequest))),
+      );
+      yield* Queue.offer(
+        input,
+        yield* encodeJsonl(InitializeResponse, {
+          jsonrpc: "2.0",
+          id: initializeRequest.id,
+          result: { protocolVersion: 2, capabilities: {}, info: { name: "mock", version: "0" } },
+        }),
+      );
+      yield* Fiber.join(initializeFiber);
+      const cursorUpdate = { sessionUpdate: "cursor_update", cursorId: "after:msg-1" };
+      yield* Queue.offer(
+        input,
+        yield* encodeJsonl(SessionUpdateNotification, {
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: { sessionId: "session-1", update: cursorUpdate },
+        }),
+      );
+      const received = yield* acp.raw.notifications.pipe(Stream.take(1), Stream.runCollect);
+      assert.deepEqual(
+        Array.from(received, (event) =>
+          event._tag === "SessionUpdate" ? event.params.update : undefined,
+        ),
+        [cursorUpdate],
+      );
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
   it.effect("routes MCP-over-ACP connect, message, notification, and disconnect callbacks", () =>
     Effect.gen(function* () {
       const handle = yield* makeHandle({ ACP_MOCK_MCP_OVER_ACP: "1" });

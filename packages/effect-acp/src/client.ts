@@ -492,13 +492,30 @@ function normalizeSessionUpdate(
         },
       };
     }
-    case "state_update":
+    case "state_update": {
+      if (
+        update.state === "idle" &&
+        "error" in update &&
+        update.error != null &&
+        typeof (update.error as { readonly code?: unknown }).code !== "number"
+      ) {
+        return {
+          ...base,
+          update: {
+            ...update,
+            error: { ...(update.error as Record<string, unknown>), code: -32603 },
+          },
+        } as AcpSchema.SessionNotification;
+      }
+      return { ...base, update } as AcpSchema.SessionNotification;
+    }
     case "terminal_update":
     case "terminal_output_chunk":
     case "plan_update":
     case "plan_removed":
     case "session_info_update":
     case "usage_update":
+    case "cursor_update":
     case "compaction_update":
     case "compaction_summary_chunk":
       return { ...base, update } as AcpSchema.SessionNotification;

@@ -139,19 +139,67 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterExtensionCon
   );
 }
 
+const ACP_QUOTA_MESSAGE_PATTERN = /\[1308\]|\[1310\]|已达到[^。.\n]*使用上限|\brate_limited\b/iu;
+const ACP_CONTEXT_EXCEEDED_MESSAGE_PATTERN =
+  /\b(?:MODEL_CONTEXT_EXCEEDED|context_exceeded|context_length_exceeded|model_context_window_exceeded)\b|exceeded the provider context window|\bretryable=false\b/iu;
+const BIGMODEL_RESET_AT_PATTERN = /限额将在\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})\s*重置/u;
+
+function acpFailureDataRecord(data: unknown): Record<string, unknown> | null {
+  return data !== null && typeof data === "object" && !Array.isArray(data)
+    ? (data as Record<string, unknown>)
+    : null;
+}
+
+function acpFailureResetAt(data: unknown, errorMessage: string): string | null {
+  if (hasQuotaReset(data)) return data.resetsAt;
+  const bigModelReset = BIGMODEL_RESET_AT_PATTERN.exec(errorMessage);
+  if (bigModelReset !== null) {
+    const parsed = DateTime.make(`${bigModelReset[1]}T${bigModelReset[2]}+08:00`);
+    if (Option.isSome(parsed)) return DateTime.formatIso(parsed.value);
+  }
+  const record = acpFailureDataRecord(data);
+  const retryAfterMs = record?.retryAfterMs;
+  if (typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
+    return Option.getOrNull(
+      Option.map(
+        DateTime.make(DateTime.toEpochMillis(DateTime.nowUnsafe()) + retryAfterMs),
+        DateTime.formatIso,
+      ),
+    );
+  }
+  return null;
+}
+
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
   if (!isAcpRequestError(cause)) return makeProviderFailure({ cause, class: "provider_error" });
 
-  const quotaExceeded = cause.code === ACP_QUOTA_EXCEEDED;
+  const data = acpFailureDataRecord(cause.data);
+  const providerCode = typeof data?.providerCode === "string" ? data.providerCode : null;
+  const dataQuotaExceeded =
+    data?.statusCode === 429 ||
+    data?.reason === "rate_limited" ||
+    providerCode === "1308" ||
+    providerCode === "1310";
+  const dataContextExceeded =
+    data?.code === "MODEL_CONTEXT_EXCEEDED" || data?.reason === "context_exceeded";
+  const dataNonRetryable = data?.retryable === false;
+  const quotaExceeded =
+    cause.code === ACP_QUOTA_EXCEEDED ||
+    (agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED) ||
+    dataQuotaExceeded ||
+    ACP_QUOTA_MESSAGE_PATTERN.test(cause.errorMessage);
+  const nonRetryable =
+    !quotaExceeded &&
+    (dataContextExceeded ||
+      dataNonRetryable ||
+      ACP_CONTEXT_EXCEEDED_MESSAGE_PATTERN.test(cause.errorMessage));
   return makeProviderFailure({
     cause,
     message: cause.errorMessage,
     code: String(cause.code),
-    class:
-      quotaExceeded || (agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED)
-        ? "usage_limit"
-        : "provider_error",
-    resetAt: quotaExceeded && hasQuotaReset(cause.data) ? cause.data.resetsAt : null,
+    class: quotaExceeded ? "usage_limit" : "provider_error",
+    retryable: nonRetryable ? false : null,
+    resetAt: quotaExceeded ? acpFailureResetAt(cause.data, cause.errorMessage) : null,
   });
 }
 
