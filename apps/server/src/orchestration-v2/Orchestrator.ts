@@ -219,6 +219,7 @@ import { wantsCustomModelsOnly } from "../fork/provider/customModelsOnly.ts";
 import {
   AUTO_RETRY_PROGRESS_ITEM_TYPES,
   canAutoRetry,
+  holdsQueueForOverflowCompact,
 } from "../fork/retry/FailedRunAutoRetryPolicy.ts";
 import {
   cancelledBeforeStart,
@@ -3515,6 +3516,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ) {
           return;
         }
+      }
+      if (
+        settings.autoRetryFailedThreads &&
+        failedRun !== null &&
+        holdsQueueForOverflowCompact(
+          failedRun,
+          latestRootProviderFailure(failedRun, projection.turnItems),
+          projection.runs,
+        )
+      ) {
+        return;
       }
       const instanceDisabled = instanceDisabledForProject(
         settings,

@@ -22,6 +22,8 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import * as ServerSettings from "../../serverSettings.ts";
 import {
   type AutoRetryOriginMessage,
+  autoCompactCommand,
+  autoCompactContinueCommand,
   autoRetryCommand,
   autoRetryOriginMessageId,
   isDelayedAutoRetryFailure,
@@ -29,7 +31,12 @@ import {
   MAX_AUTO_RETRY_ATTEMPTS,
   startFailedRunAutoRetry,
 } from "./FailedRunAutoRetry.ts";
-import { failedBeforeAnyOutput } from "./FailedRunAutoRetryPolicy.ts";
+import {
+  canAutoCompactOverflow,
+  failedBeforeAnyOutput,
+  holdsQueueForOverflowCompact,
+  isContextOverflowFailure,
+} from "./FailedRunAutoRetryPolicy.ts";
 
 type Projection = Parameters<typeof autoRetryCommand>[0];
 
@@ -186,6 +193,66 @@ describe("FailedRunAutoRetry", () => {
     }
   });
 
+  it("compacts a context overflow instead of retrying the same prompt", () => {
+    const overflow: OrchestrationV2ProviderFailure = {
+      ...apiError,
+      code: "prompt_too_long",
+      message: "Claude stopped: the prompt exceeds the model's context window.",
+      retryable: false,
+    };
+    expect(isContextOverflowFailure(overflow)).toBe(true);
+    expect(
+      isContextOverflowFailure({
+        ...overflow,
+        class: "usage_limit",
+        message: "Claude usage limit reached.",
+      }),
+    ).toBe(false);
+    expect(
+      isContextOverflowFailure({
+        ...apiError,
+        code: "compaction_failed",
+        message: "automatic compaction failed",
+      }),
+    ).toBe(false);
+
+    const failed = run("run-2", 2, "failed");
+    const snapshot = projection([failed], overflow);
+    expect(canAutoCompactOverflow(failed, overflow)).toBe(true);
+    expect(autoRetryCommand(snapshot, failed.id)).toBeNull();
+    expect(
+      autoCompactCommand(snapshot, failed.id, userMessage("message-run-2", "Keep going")),
+    ).toMatchObject({
+      commandId: "auto-compact:run-2",
+      text: "/compact",
+      attachments: [],
+    });
+    expect(
+      autoCompactCommand(snapshot, failed.id, userMessage("message-run-2", "/compact")),
+    ).toBeNull();
+    expect(holdsQueueForOverflowCompact(failed, overflow, snapshot.runs)).toBe(true);
+
+    const compact = run("run-3", 3, "completed", "auto-compact:run-2");
+    const afterCompact = projection([failed, compact], overflow);
+    expect(
+      autoCompactContinueCommand(
+        afterCompact,
+        compact.id,
+        userMessage("message-run-2", "Keep going"),
+      ),
+    ).toMatchObject({
+      commandId: "auto-compact-continue:run-2",
+      text: "Keep going",
+    });
+    expect(holdsQueueForOverflowCompact(compact, null, afterCompact.runs)).toBe(true);
+
+    const continued = run("run-4", 4, "failed", "auto-compact-continue:run-2");
+    expect(canAutoCompactOverflow(continued, overflow)).toBe(false);
+    expect(
+      autoCompactCommand(projection([failed, compact, continued], overflow), continued.id),
+    ).toBeNull();
+  });
+
   it("continues the latest failed run with a deterministic first attempt", () => {
     const command = autoRetryCommand(
       projection([run("run-1", 1, "completed"), run("run-2", 2, "failed")]),
@@ -328,6 +395,58 @@ describe("FailedRunAutoRetry", () => {
           ? { attachments: [], text: expect.stringContaining("Continue where you left off") }
           : { attachments: [imageAttachment], text: expect.stringContaining("看看这几张图") },
       );
+    }),
+  );
+
+  it.effect("dispatches /compact when a run fails because the context window is full", () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Deferred.make<OrchestrationV2ServerCommand>();
+      const overflow: OrchestrationV2ProviderFailure = {
+        ...apiError,
+        code: "blocking_limit",
+        message: "Claude stopped: the prompt exceeds the model's context window. Run /compact.",
+        retryable: false,
+      };
+      const failed = run("run-2", 2, "failed");
+      const snapshot = projection([failed], overflow);
+      const event: OrchestrationV2DomainEvent = {
+        id: EventId.make("event-overflow"),
+        threadId: failed.threadId,
+        occurredAt: at(2),
+        type: "run.updated",
+        payload: failed,
+      };
+      const layer = Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.fromIterable([event]),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadRecords: (_threadId, _records, filter) =>
+            Effect.succeed({
+              ...snapshot,
+              messages: [userMessage("message-run-2", "Keep going")].filter(
+                (message) =>
+                  filter?.messageIds === undefined || filter.messageIds.includes(message.id),
+              ),
+            } as never),
+        }),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          dispatch: (command) =>
+            Deferred.succeed(dispatched, command).pipe(
+              Effect.andThen(Effect.succeed({ sequence: 1, storedEvents: [] })),
+            ),
+        }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({ autoRetryFailedThreads: true } as never),
+        }),
+        TestClock.layer(),
+      );
+      yield* startFailedRunAutoRetry.pipe(Effect.provide(layer));
+      const command = yield* Deferred.await(dispatched);
+      expect(command).toMatchObject({
+        commandId: "auto-compact:run-2",
+        text: "/compact",
+      });
     }),
   );
 

@@ -3732,7 +3732,8 @@ export const layer: Layer.Layer<
           const deferSideChatContext =
             activeSideChatHandoff !== undefined && (compact || slashCommand);
           const isAutoRetryContinuation =
-            run.userMessageId.startsWith("auto-retry:") &&
+            (run.userMessageId.startsWith("auto-retry:") ||
+              run.userMessageId.startsWith("auto-compact-continue:")) &&
             (turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1);
           const forkContext =
             Option.isSome(forkTurnContext) && !compact && !slashCommand && !isAutoRetryContinuation

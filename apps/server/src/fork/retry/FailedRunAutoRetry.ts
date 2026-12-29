@@ -22,10 +22,14 @@ import {
   AUTO_RETRY_DELAY_MS,
   AUTO_RETRY_OUTPUT_ITEM_TYPES,
   AUTO_RETRY_PROGRESS_ITEM_TYPES,
+  autoCompactContinueMessageId,
+  autoCompactMessageId,
+  canAutoCompactOverflow,
   canAutoRetry,
   failedBeforeAnyOutput,
   isDelayedAutoRetryFailure,
   MAX_AUTO_RETRY_ATTEMPTS,
+  overflowRunIdFromCompactMessage,
   retryLineage,
 } from "./FailedRunAutoRetryPolicy.ts";
 
@@ -124,6 +128,94 @@ export function autoRetryCommand(
   };
 }
 
+function recoveryBlocked(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
+  run: OrchestrationV2Run,
+): boolean {
+  const { thread, runs } = projection;
+  if (latestExecutedRun(runs)?.id !== run.id) return true;
+  if (runs.some((candidate) => ACTIVE_RUN_STATUSES.has(candidate.status))) return true;
+  return (
+    thread.archivedAt !== null ||
+    thread.deletedAt !== null ||
+    thread.settledOverride === "settled" ||
+    projection.runtimeRequests.some((request) => request.status === "pending")
+  );
+}
+
+/** Compact first; replaying the overflowed prompt would fail the same way. */
+export function autoCompactCommand(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "runs" | "turnItems" | "runtimeRequests"
+  >,
+  runId: OrchestrationV2Run["id"],
+  originMessage?: AutoRetryOriginMessage | null,
+): OrchestrationV2Command | null {
+  const run = projection.runs.find((candidate) => candidate.id === runId);
+  if (run === undefined || run.status !== "failed") return null;
+  if (recoveryBlocked(projection, run)) return null;
+  if (!canAutoCompactOverflow(run, latestRootProviderFailure(run, projection.turnItems)))
+    return null;
+  if (originMessage !== undefined && originMessage !== null) {
+    if (originMessage.id !== run.userMessageId) return null;
+    if (originMessage.text.trim().toLowerCase() === "/compact") return null;
+  }
+  const identity = autoCompactMessageId(run.id);
+  return {
+    type: "message.dispatch",
+    commandId: CommandId.make(identity),
+    messageId: MessageId.make(identity),
+    threadId: projection.thread.id,
+    text: "/compact",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "user",
+    creationSource: "server",
+  };
+}
+
+export function autoCompactContinueCommand(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "runs" | "turnItems" | "runtimeRequests"
+  >,
+  compactRunId: OrchestrationV2Run["id"],
+  originMessage?: AutoRetryOriginMessage | null,
+): OrchestrationV2Command | null {
+  const compactRun = projection.runs.find((candidate) => candidate.id === compactRunId);
+  if (compactRun === undefined || compactRun.status !== "completed") return null;
+  const overflowRunId = overflowRunIdFromCompactMessage(compactRun.userMessageId);
+  if (overflowRunId === null) return null;
+  if (recoveryBlocked(projection, compactRun)) return null;
+  const overflowRun = projection.runs.find((candidate) => candidate.id === overflowRunId);
+  if (overflowRun === undefined) return null;
+  const identity = autoCompactContinueMessageId(overflowRunId);
+  if (projection.runs.some((candidate) => candidate.userMessageId === identity)) return null;
+  const replay =
+    originMessage !== undefined &&
+    originMessage !== null &&
+    originMessage.id === overflowRun.userMessageId &&
+    failedBeforeAnyOutput(overflowRun, projection.turnItems)
+      ? originMessage
+      : null;
+  return {
+    type: "message.dispatch",
+    commandId: CommandId.make(identity),
+    messageId: MessageId.make(identity),
+    threadId: projection.thread.id,
+    text:
+      replay === null
+        ? "Continue where you left off. (Automatic compact after the context window was exceeded.)"
+        : replay.text,
+    ...(replay?.context === undefined ? {} : { context: replay.context }),
+    attachments: replay === null ? [] : [...replay.attachments],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "user",
+    creationSource: "server",
+  };
+}
+
 /**
  * Transient provider errors retry immediately: a wait only lets the user race the retry by hand.
  * A usage-guidelines block waits five minutes, since a proxy switching nodes returns that text
@@ -138,6 +230,18 @@ export const startFailedRunAutoRetry = Effect.gen(function* () {
   const enabled = settings.getSettings.pipe(
     Effect.map((preferences) => preferences.autoRetryFailedThreads),
   );
+
+  const loadOriginMessage = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    messageId: OrchestrationV2Run["userMessageId"] | null,
+  ) {
+    if (messageId === null) return null;
+    return (
+      (yield* projections.getThreadRecords(threadId, ["messages"], {
+        messageIds: [messageId],
+      })).messages.find((message) => message.id === messageId && message.role === "user") ?? null
+    );
+  });
 
   const evaluate = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -155,15 +259,46 @@ export const startFailedRunAutoRetry = Effect.gen(function* () {
         turnItemRunIds: [runId],
       },
     );
-    const originMessageId = autoRetryOriginMessageId(projection, runId);
-    const originMessage =
-      originMessageId === null
-        ? null
-        : ((yield* projections.getThreadRecords(threadId, ["messages"], {
-            messageIds: [originMessageId],
-          })).messages.find(
-            (message) => message.id === originMessageId && message.role === "user",
-          ) ?? null);
+    const run = projection.runs.find((candidate) => candidate.id === runId);
+    if (run?.status === "completed") {
+      if (overflowRunIdFromCompactMessage(run.userMessageId) === null) return null;
+      const overflowRunId = overflowRunIdFromCompactMessage(run.userMessageId);
+      const overflowRun =
+        overflowRunId === null
+          ? undefined
+          : projection.runs.find((candidate) => candidate.id === overflowRunId);
+      const overflowItems =
+        overflowRun === undefined
+          ? projection
+          : yield* projections.getThreadRecords(
+              threadId,
+              ["runs", "turnItems", "runtimeRequests"],
+              {
+                turnItemTypes: [
+                  "error",
+                  ...AUTO_RETRY_PROGRESS_ITEM_TYPES,
+                  ...AUTO_RETRY_OUTPUT_ITEM_TYPES,
+                ],
+                turnItemRunIds: [runId, overflowRun.id],
+              },
+            );
+      const originMessage = yield* loadOriginMessage(
+        threadId,
+        overflowRun !== undefined && failedBeforeAnyOutput(overflowRun, overflowItems.turnItems)
+          ? overflowRun.userMessageId
+          : null,
+      );
+      const command = autoCompactContinueCommand(overflowItems, runId, originMessage);
+      return command === null ? null : { command, wait: false };
+    }
+    const originMessageId =
+      run !== undefined &&
+      canAutoCompactOverflow(run, latestRootProviderFailure(run, projection.turnItems))
+        ? run.userMessageId
+        : autoRetryOriginMessageId(projection, runId);
+    const originMessage = yield* loadOriginMessage(threadId, originMessageId);
+    const compact = autoCompactCommand(projection, runId, originMessage);
+    if (compact !== null) return { command: compact, wait: false };
     const command = autoRetryCommand(projection, runId, originMessage);
     if (command === null) return null;
     const failed = projection.runs.find((candidate) => candidate.id === runId);
@@ -194,17 +329,22 @@ export const startFailedRunAutoRetry = Effect.gen(function* () {
       : decision.command;
     if (command === null) return;
     yield* threads.dispatch(command);
-    yield* Effect.logInfo("auto-retry dispatched", {
-      threadId,
-      failedRunId: run.id,
-      commandId: command.commandId,
-    });
+    yield* Effect.logInfo(
+      command.commandId.startsWith("auto-compact")
+        ? "auto-compact dispatched"
+        : "auto-retry dispatched",
+      {
+        threadId,
+        failedRunId: run.id,
+        commandId: command.commandId,
+      },
+    );
   });
 
   yield* forkParked(
     Stream.runForEach(engine.streamDomainEvents, (event) =>
       event.type === "run.updated" &&
-      event.payload.status === "failed" &&
+      (event.payload.status === "failed" || event.payload.status === "completed") &&
       !pending.has(event.payload.id)
         ? Effect.sync(() => pending.add(event.payload.id)).pipe(
             Effect.andThen(retry(event.threadId, event.payload)),

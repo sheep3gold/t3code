@@ -42,10 +42,49 @@ const NON_RETRYABLE_FAILURE_CODES: ReadonlySet<string> = new Set([
 const NON_RETRYABLE_FAILURE_MESSAGE =
   /\b(?:MODEL_CONTEXT_EXCEEDED|context_exceeded|context_length_exceeded|model_context_window_exceeded|prompt_too_long)\b|prompt (?:is too long|exceeds the model(?:'s)? context window)|context window (?:limit|exceeded)|automatic compaction failed|\bretryable=false\b|\[1308\]|\[1310\]|已达到[^。.\n]*使用上限|\b(?:usage limit reached|quota exceeded|rate limit reached)\b/iu;
 
+const CONTEXT_OVERFLOW_CODES: ReadonlySet<string> = new Set([
+  "blocking_limit",
+  "prompt_too_long",
+  "MODEL_CONTEXT_EXCEEDED",
+  "context_length_exceeded",
+  "model_context_window_exceeded",
+]);
+
+const CONTEXT_OVERFLOW_MESSAGE =
+  /\b(?:MODEL_CONTEXT_EXCEEDED|context_exceeded|context_length_exceeded|model_context_window_exceeded|prompt_too_long)\b|prompt (?:is too long|exceeds the model(?:'s)? context window)|context window (?:limit|exceeded)/iu;
+
+const AUTO_COMPACT_MESSAGE_PREFIX = "auto-compact:";
+const AUTO_COMPACT_CONTINUE_PREFIX = "auto-compact-continue:";
+
+export function autoCompactMessageId(failedRunId: string): string {
+  return `${AUTO_COMPACT_MESSAGE_PREFIX}${failedRunId}`;
+}
+
+export function autoCompactContinueMessageId(failedRunId: string): string {
+  return `${AUTO_COMPACT_CONTINUE_PREFIX}${failedRunId}`;
+}
+
+export function overflowRunIdFromCompactMessage(userMessageId: string): string | null {
+  return userMessageId.startsWith(AUTO_COMPACT_MESSAGE_PREFIX)
+    ? userMessageId.slice(AUTO_COMPACT_MESSAGE_PREFIX.length)
+    : null;
+}
+
 function isPermanentFailure(failure: OrchestrationV2ProviderFailure): boolean {
   return (
     (failure.code !== null && NON_RETRYABLE_FAILURE_CODES.has(failure.code)) ||
     NON_RETRYABLE_FAILURE_MESSAGE.test(failure.message)
+  );
+}
+
+/** Context overflow can recover by compacting; a compact that already failed cannot. */
+export function isContextOverflowFailure(failure: OrchestrationV2ProviderFailure | null): boolean {
+  if (failure === null || failure.class === "usage_limit") return false;
+  if (failure.code === "compaction_failed" || failure.code === "rapid_refill_breaker") return false;
+  if (/\bautomatic compaction failed\b/iu.test(failure.message)) return false;
+  return (
+    (failure.code !== null && CONTEXT_OVERFLOW_CODES.has(failure.code)) ||
+    CONTEXT_OVERFLOW_MESSAGE.test(failure.message)
   );
 }
 
@@ -148,4 +187,32 @@ export function canAutoRetry(
     (isTransientFailure(failure) || isDelayedAutoRetryFailure(failure)) &&
     retryLineage(run, turnItems).attempt < MAX_AUTO_RETRY_ATTEMPTS
   );
+}
+
+export function canAutoCompactOverflow(
+  run: OrchestrationV2Run,
+  failure: OrchestrationV2ProviderFailure | null,
+): boolean {
+  if (run.status !== "failed" || !isContextOverflowFailure(failure)) return false;
+  // A compact or its continuation already ran for this overflow; compacting again would loop.
+  if (
+    run.userMessageId.startsWith(AUTO_COMPACT_MESSAGE_PREFIX) ||
+    run.userMessageId.startsWith(AUTO_COMPACT_CONTINUE_PREFIX)
+  )
+    return false;
+  return true;
+}
+
+/** Keep queued work behind overflow recovery until compact finishes and the turn continues. */
+export function holdsQueueForOverflowCompact(
+  latestRun: OrchestrationV2Run | null,
+  failure: OrchestrationV2ProviderFailure | null,
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "userMessageId">>,
+): boolean {
+  if (latestRun === null) return false;
+  if (canAutoCompactOverflow(latestRun, failure)) return true;
+  const overflowRunId = overflowRunIdFromCompactMessage(latestRun.userMessageId);
+  if (overflowRunId === null || latestRun.status !== "completed") return false;
+  const continueId = autoCompactContinueMessageId(overflowRunId);
+  return !runs.some((run) => run.userMessageId === continueId);
 }
