@@ -69,6 +69,13 @@ import {
   zcodeUsageBuckets,
   type ZcodeUsageSnapshot,
 } from "./zcodeUsage.ts";
+import {
+  codebuddyUsageBuckets,
+  foldCodebuddyInstanceUsage,
+  isCodebuddyUsageInstance,
+  readCodebuddyUsage,
+  type CodebuddyUsageSnapshot,
+} from "./codebuddyUsage.ts";
 
 const PROVIDER_USAGE_SUMMARY_PATH = "/api/provider-usage-summary";
 
@@ -86,6 +93,10 @@ const readGemma = Effect.promise(() => readGemmaUsage());
 const readGateway = Effect.promise(() => readGatewayUsage());
 const readZcode = (zcodeHome?: string) =>
   Effect.promise(() => readZcodeUsage(zcodeHome === undefined ? undefined : { zcodeHome }));
+const readCodebuddy = (codebuddyHome?: string) =>
+  Effect.promise(() =>
+    readCodebuddyUsage(codebuddyHome === undefined ? undefined : { codebuddyHome }),
+  );
 
 const layerProviderUsageSummaryRoute = HttpRouter.add(
   "GET",
@@ -230,20 +241,45 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
       }
       return undefined;
     })();
+    const configuredCodebuddyHome = (() => {
+      if (settings === null) return undefined;
+      for (const [instanceId, instance] of Object.entries(settings.providerInstances)) {
+        const commandPath = ((instance?.config ?? {}) as { commandPath?: unknown }).commandPath;
+        if (
+          !isCodebuddyUsageInstance(
+            instanceId,
+            typeof commandPath === "string" ? commandPath : undefined,
+          )
+        ) {
+          continue;
+        }
+        for (const name of ["CODEBUDDY_CONFIG_DIR", "CODEBUDDY_HOME"]) {
+          const envEntry = instance?.environment?.find((entry) => entry.name === name);
+          if (typeof envEntry?.value === "string" && envEntry.value.trim().length > 0) {
+            return envEntry.value.trim();
+          }
+        }
+      }
+      return undefined;
+    })();
     const withInstanceUsage = (
       instanceId: string,
       driver: string,
       official: UsageInstanceUsage | { readonly available: false },
       gateway: GatewayUsageSnapshot,
       zcode: ZcodeUsageSnapshot,
+      codebuddy: CodebuddyUsageSnapshot,
     ): UsageInstanceUsage | { readonly available: false } => {
       const base = mergeInstanceUsage(
         usageOrCounted(instanceId, driver, official),
         foldGatewayInstanceUsage(gateway, instanceId, countedToday),
       );
-      return isZcodeUsageInstance(instanceId, commandPathForInstance(instanceId))
+      const withZcode = isZcodeUsageInstance(instanceId, commandPathForInstance(instanceId))
         ? mergeInstanceUsage(base, foldZcodeInstanceUsage(zcode, countedToday))
         : base;
+      return isCodebuddyUsageInstance(instanceId, commandPathForInstance(instanceId))
+        ? mergeInstanceUsage(withZcode, foldCodebuddyInstanceUsage(codebuddy, countedToday))
+        : withZcode;
     };
 
     if (scope === "history") {
@@ -279,13 +315,15 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
             ),
           ),
         );
-      const [gateway, zcode] = yield* Effect.all([readGateway, readZcode(configuredZcodeHome)], {
-        concurrency: "unbounded",
-      });
+      const [gateway, zcode, codebuddy] = yield* Effect.all(
+        [readGateway, readZcode(configuredZcodeHome), readCodebuddy(configuredCodebuddyHome)],
+        { concurrency: "unbounded" },
+      );
       const historyBuckets = [
         ...withCountedTurns(scanned?.buckets ?? []),
         ...gatewayUsageBuckets(gateway, sinceDay, untilDay),
         ...zcodeUsageBuckets(zcode, sinceDay, untilDay),
+        ...codebuddyUsageBuckets(codebuddy, sinceDay, untilDay),
       ];
       const daily = foldDailyUsage(historyBuckets, sinceDay, untilDay);
       const byProvider = foldDailyUsageByProvider(historyBuckets, sinceDay, untilDay);
@@ -352,13 +390,15 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
             ),
           ),
         );
-      const [gateway, zcode] = yield* Effect.all([readGateway, readZcode(configuredZcodeHome)], {
-        concurrency: "unbounded",
-      });
+      const [gateway, zcode, codebuddy] = yield* Effect.all(
+        [readGateway, readZcode(configuredZcodeHome), readCodebuddy(configuredCodebuddyHome)],
+        { concurrency: "unbounded" },
+      );
       const rankingBuckets = [
         ...withCountedTurns(scanned?.buckets ?? []),
         ...gatewayUsageBuckets(gateway, sinceDay, untilDay),
         ...zcodeUsageBuckets(zcode, sinceDay, untilDay),
+        ...codebuddyUsageBuckets(codebuddy, sinceDay, untilDay),
       ];
       return HttpServerResponse.jsonUnsafe({
         timeZone: PROVIDER_USAGE_HISTORY_TIME_ZONE,
@@ -404,7 +444,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
       }
       // Attribution is best-effort: a scan failure must not blank the quota
       // windows the caller can still use.
-      const [limits, instancesSummary, gateway, zcode] = yield* Effect.all(
+      const [limits, instancesSummary, gateway, zcode, codebuddy] = yield* Effect.all(
         [
           settings === null
             ? Effect.succeed(undefined)
@@ -421,6 +461,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
           ),
           readGateway,
           readZcode(configuredZcodeHome),
+          readCodebuddy(configuredCodebuddyHome),
         ],
         { concurrency: "unbounded" },
       );
@@ -461,6 +502,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
               transcriptUsage,
               gateway,
               zcode,
+              codebuddy,
             ),
           usageLimits: gemma?.provider.usageLimits ??
             limits ??
@@ -525,8 +567,13 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
     );
     const limitsById = new Map(instanceLimits);
 
-    const [gemma, gateway, zcode] = yield* Effect.all(
-      [readGemma, readGateway, readZcode(configuredZcodeHome)],
+    const [gemma, gateway, zcode, codebuddy] = yield* Effect.all(
+      [
+        readGemma,
+        readGateway,
+        readZcode(configuredZcodeHome),
+        readCodebuddy(configuredCodebuddyHome),
+      ],
       {
         concurrency: "unbounded",
       },
@@ -550,6 +597,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
                 usageByInstance.get(provider.instanceId) ?? { available: false },
                 gateway,
                 zcode,
+                codebuddy,
               ),
         usageLimits:
           local && gemma

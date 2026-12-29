@@ -54,6 +54,13 @@ import {
   readZcodeQuotaCandidates,
 } from "./zcodeQuota.ts";
 import { ensureKiroOauthToken } from "./kiroCredentials.ts";
+import {
+  CODEBUDDY_RESOURCE_HOST,
+  CODEBUDDY_RESOURCE_PATH,
+  buildCodebuddyResourceRequest,
+  codebuddyResourcesToLimits,
+  isCodebuddyAcpCommand,
+} from "./codebuddyQuota.ts";
 
 /** Instances refresh at most this often; the page polls every 30s, and
  * Anthropic's OAuth usage endpoint answers bursts with 429s. */
@@ -1799,6 +1806,40 @@ const zcodeAcpProbe = Effect.fn("UsageQuotaProbe.zcodeAcpProbe")(function* (
   return windowUnavailable(checkedAt, lastMessage);
 });
 
+/* CodeBuddy (International / WorkBuddy) billing packages. */
+
+const CODEBUDDY_TOKEN_ENV = "CODEBUDDY_AUTH_TOKEN";
+
+const codebuddyProbe = Effect.fn("UsageQuotaProbe.codebuddyProbe")(function* (
+  fileSystem: FileSystem.FileSystem,
+  accessToken: string | undefined,
+  tokenFile: string | undefined,
+) {
+  const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  let token =
+    accessToken !== undefined && accessToken.length > 0 && !accessToken.includes("\u2022")
+      ? accessToken
+      : undefined;
+  if (token === undefined && tokenFile !== undefined) {
+    const stored = yield* fileSystem.readFileString(tokenFile).pipe(Effect.orElseSucceed(() => ""));
+    token = stored.trim().length > 0 ? stored.trim() : undefined;
+  }
+  if (token === undefined) {
+    return windowUnavailable(checkedAt, "CodeBuddy 尚未配置 CODEBUDDY_AUTH_TOKEN");
+  }
+  const nowMs = yield* DateTime.now.pipe(Effect.map(DateTime.toEpochMillis));
+  const request = buildCodebuddyResourceRequest(token, nowMs);
+  const document = yield* getJsonViaProxy(
+    "codebuddy",
+    CODEBUDDY_RESOURCE_HOST,
+    CODEBUDDY_RESOURCE_PATH,
+    token,
+    request.headers,
+    { contentType: "application/json", body: request.body },
+  );
+  return codebuddyResourcesToLimits(document, checkedAt);
+});
+
 /* Instance wiring + cache                                              */
 
 type ProbeKind =
@@ -1816,7 +1857,8 @@ type ProbeKind =
   | "geminiApp"
   | "zcodeAcp"
   | "kiro"
-  | "grok";
+  | "grok"
+  | "codebuddy";
 
 const HOME_ENV_BY_DRIVER: Record<string, string> = {
   claudeAgent: "CLAUDE_CONFIG_DIR",
@@ -1942,6 +1984,8 @@ const probeForInstance = (
   readonly quotaFetchPath?: string;
   readonly credentialSecret?: string;
   readonly credentialSecretFile?: string;
+  readonly accessToken?: string;
+  readonly tokenFile?: string;
 } | null => {
   const instance = settings.providerInstances[instanceKey as never];
   if (instanceKey === "claude_glm")
@@ -2036,6 +2080,27 @@ const probeForInstance = (
         home: zcodeHome,
         ...(credentialSecret ? { credentialSecret } : {}),
         ...(credentialSecretFile ? { credentialSecretFile } : {}),
+      };
+    }
+    if (
+      instanceKey === "codebuddy" ||
+      (typeof configCommandPath === "string" && isCodebuddyAcpCommand(configCommandPath))
+    ) {
+      const home = process.env.HOME ?? null;
+      const token = instanceEnvVariable(settings, instanceKey, CODEBUDDY_TOKEN_ENV);
+      const tokenFile =
+        stateDir === undefined
+          ? undefined
+          : NodePath.join(
+              stateDir,
+              "secrets",
+              `provider-env-${Buffer.from(instanceKey, "utf8").toString("base64url")}-${Buffer.from(CODEBUDDY_TOKEN_ENV, "utf8").toString("base64url")}.bin`,
+            );
+      return {
+        kind: "codebuddy",
+        home,
+        ...(token !== null ? { accessToken: token } : {}),
+        ...(tokenFile !== undefined ? { tokenFile } : {}),
       };
     }
   }
@@ -2154,12 +2219,18 @@ export const readInstanceUsageLimits = Effect.fn("usageQuotaProbe.readInstanceUs
                                   ? grokProbe(fileSystem, path, probe.home, probe.commandPath)
                                   : probe.kind === "tianyi"
                                     ? tianyiProbe(client)
-                                    : Effect.fail(
-                                        new UsageQuotaProbeError({
-                                          probe: probe.kind,
-                                          detail: "instance home could not be resolved",
-                                        }),
-                                      );
+                                    : probe.kind === "codebuddy"
+                                      ? codebuddyProbe(
+                                          fileSystem,
+                                          probe.accessToken,
+                                          probe.tokenFile,
+                                        )
+                                      : Effect.fail(
+                                          new UsageQuotaProbeError({
+                                            probe: probe.kind,
+                                            detail: "instance home could not be resolved",
+                                          }),
+                                        );
 
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     let transient = false;
