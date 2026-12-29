@@ -446,6 +446,7 @@ export function mergeInstanceUsage(
     existing.costUsd += row.costUsd;
     models.set(model, existing);
   }
+  const credits = overlay.credits ?? base.credits;
 
   return {
     available: true,
@@ -454,7 +455,7 @@ export function mergeInstanceUsage(
     unpricedRecords: base.unpricedRecords + overlay.unpricedRecords,
     todayTokens: (base.todayTokens ?? 0) + (overlay.todayTokens ?? 0),
     allTimeTokens: (base.allTimeTokens ?? 0) + (overlay.allTimeTokens ?? 0),
-    ...(base.credits === undefined ? {} : { credits: base.credits }),
+    ...(credits === undefined ? {} : { credits }),
     models: [...models.entries()]
       .map(([model, entry]) => ({ model, totalTokens: entry.totalTokens, costUsd: entry.costUsd }))
       .sort((a, b) => b.totalTokens - a.totalTokens || a.model.localeCompare(b.model)),

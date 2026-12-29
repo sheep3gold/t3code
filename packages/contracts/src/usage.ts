@@ -26,6 +26,7 @@ export const UsageProviderKind = Schema.Literals([
   "kiro",
   "muse",
   "githubCopilot",
+  "codebuddy",
 ]);
 export type UsageProviderKind = typeof UsageProviderKind.Type;
 
@@ -217,9 +218,9 @@ export const UsageInstanceUsage = Schema.Struct({
   /** Total tokens across all time (unlimited history). */
   allTimeTokens: Schema.optional(NonNegativeInt),
   /**
-   * Billed credits for credit-metered providers (Kiro). Absent elsewhere.
-   * Token figures for those providers are estimates derived from context
-   * occupancy; credits are the provider's own billing numbers.
+   * Billed credits for credit-metered providers (Kiro, CodeBuddy). Absent elsewhere.
+   * For Kiro, tokens are estimates derived from context occupancy; credits are
+   * the provider's own billing numbers.
    */
   credits: Schema.optional(
     Schema.Struct({

@@ -319,5 +319,22 @@ describe("model-gateway L1 usage", () => {
         { model: "k3.2-flash", totalTokens: 10, costUsd: 0 },
       ],
     });
+    const creditsOf = (merged: UsageInstanceUsage | { readonly available: false }) =>
+      "credits" in merged ? merged.credits : undefined;
+    assert.deepStrictEqual(
+      creditsOf(
+        mergeInstanceUsage(base, {
+          ...overlay,
+          credits: { today: 1, trailing7Days: 2, allTime: 3 },
+        }),
+      ),
+      { today: 1, trailing7Days: 2, allTime: 3 },
+    );
+    const withBaseCredits = { ...base, credits: { today: 5, trailing7Days: 6, allTime: 7 } };
+    assert.deepStrictEqual(creditsOf(mergeInstanceUsage(withBaseCredits, overlay)), {
+      today: 5,
+      trailing7Days: 6,
+      allTime: 7,
+    });
   });
 });

@@ -15,6 +15,7 @@ export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
   "kiro",
   "githubCopilot",
   "muse",
+  "codebuddy",
 ];
 
 export function usageProviderKind(driver: string): UsageProviderKind | null {
@@ -35,4 +36,5 @@ export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   kiro: "Kiro CLI",
   githubCopilot: "GitHub Copilot",
   muse: "Muse Code",
+  codebuddy: "CodeBuddy",
 };

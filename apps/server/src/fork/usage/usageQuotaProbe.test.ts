@@ -31,6 +31,7 @@ import {
   tianyiConsoleProbe,
   tianyiResourcesToLimits,
 } from "./usageQuotaProbe.ts";
+import { codebuddyResourcesToLimits } from "./codebuddyQuota.ts";
 
 /** The probe only asks for the Antigravity CLI to renew a stale sign-in; a
  * test that renews one hands in its own. */
@@ -1756,6 +1757,133 @@ describe("usageQuotaProbe", () => {
       );
       assert.strictEqual(limits?.unavailable?.reason, "probeFailed");
       assert.include(limits?.unavailable?.message ?? "", "控制台登录令牌");
+    }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
+
+  it.effect("codebuddy resource packs keep exact balances and expiry times", () =>
+    Effect.sync(() => {
+      const checkedAt = "2026-12-29T12:00:00.000Z";
+      const limits = codebuddyResourcesToLimits(
+        {
+          code: 0,
+          msg: "OK",
+          data: {
+            Response: {
+              Data: {
+                TotalCount: 3,
+                Accounts: [
+                  {
+                    PackageName: "Top-Up Pack",
+                    CycleCapacitySize: 100,
+                    CycleCapacityRemain: 100,
+                    CycleCapacitySizePrecise: "100",
+                    CycleCapacityRemainPrecise: "100",
+                    CycleEndTime: "2027-01-29 10:58:05",
+                    DeductionEndTime: 1801191485000,
+                  },
+                  {
+                    PackageName: "Check-in Bonus Credits",
+                    CycleCapacitySize: 25,
+                    CycleCapacityRemain: 10,
+                    CycleCapacityUsed: 14,
+                    CycleCapacitySizePrecise: "25",
+                    CycleCapacityRemainPrecise: "10.39",
+                    DeductionEndTime: 1798732799000,
+                  },
+                  {
+                    PackageName: "Bonus Pack",
+                    CapacitySize: 300,
+                    CapacityRemain: 300,
+                    CapacitySizePrecise: "300",
+                    CapacityRemainPrecise: "300",
+                    CycleEndTime: "2027-03-29 12:18:09",
+                    DeductionEndTime: 1806293889000,
+                  },
+                ],
+              },
+            },
+          },
+        },
+        checkedAt,
+      );
+      assert.isUndefined(limits.unavailable);
+      assert.deepStrictEqual(limits.windows, [
+        {
+          id: "pack_0",
+          kind: "other",
+          label: "Top-Up Pack",
+          usedPercent: 0,
+          remaining: 100,
+          remainingUnit: "积分",
+          total: 100,
+          resetsAt: "2027-01-29T02:58:05.000Z",
+        },
+        {
+          id: "pack_1",
+          kind: "other",
+          label: "Check-in Bonus Credits",
+          usedPercent: 58.4,
+          remaining: 10.39,
+          remainingUnit: "积分",
+          total: 25,
+          resetsAt: "2026-12-31T15:59:59.000Z",
+        },
+        {
+          id: "pack_2",
+          kind: "other",
+          label: "Bonus Pack",
+          usedPercent: 0,
+          remaining: 300,
+          remainingUnit: "积分",
+          total: 300,
+          resetsAt: "2027-03-29T04:18:09.000Z",
+        },
+      ]);
+
+      const expired = codebuddyResourcesToLimits({ code: 401, msg: "token expired" }, checkedAt);
+      assert.strictEqual(expired.unavailable?.reason, "probeFailed");
+      assert.include(expired.unavailable?.message ?? "", "401");
+      assert.deepStrictEqual(expired.windows, []);
+    }),
+  );
+
+  it.live(
+    "codebuddy probe is selected instead of the kiro fallback and stops without a token",
+    () =>
+      Effect.gen(function* () {
+        clearUsageQuotaProbeCache();
+        const settings = {
+          providerInstances: {
+            custom_cb: {
+              driver: "acpRegistry",
+              config: { commandPath: "/home/ubuntu/.local/bin/codebuddy-acp" },
+            },
+          },
+        } as never;
+        const limits = yield* readInstanceUsageLimits(settings, "custom_cb");
+        assert.strictEqual(limits?.unavailable?.reason, "probeFailed");
+        assert.include(limits?.unavailable?.message ?? "", "CodeBuddy");
+        assert.notInclude(limits?.unavailable?.message ?? "", "kiro");
+      }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
+
+  it.live("codebuddy probe tunnels the billing request with the instance token", () =>
+    Effect.gen(function* () {
+      yield* droppedTunnelExit;
+      clearUsageQuotaProbeCache();
+      const payload = Buffer.from(JSON.stringify({ sub: "123456" }), "utf8").toString("base64url");
+      const settings = {
+        providerInstances: {
+          codebuddy: {
+            driver: "acpRegistry",
+            config: { commandPath: "/home/ubuntu/.local/bin/codebuddy-acp" },
+            environment: [{ name: "CODEBUDDY_AUTH_TOKEN", value: `h.${payload}.s` }],
+          },
+        },
+      } as never;
+      const limits = yield* readInstanceUsageLimits(settings, "codebuddy");
+      assert.strictEqual(limits?.unavailable?.reason, "probeFailed");
+      assert.include(limits?.unavailable?.message ?? "", "reset");
     }).pipe(Effect.scoped, Effect.provide(layers)),
   );
 });
