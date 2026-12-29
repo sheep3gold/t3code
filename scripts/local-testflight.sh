@@ -164,8 +164,22 @@ build_ipa_direct() {
 
   echo "Running prebuild" >>"$LOG"
   pnpm exec expo prebuild --clean --no-install --platform ios >>"$LOG" 2>&1 || { echo "EXIT:1 (prebuild)" >>"$LOG"; return 1; }
-  echo "Running pod install" >>"$LOG"
-  (cd ios && pod install) >>"$LOG" 2>&1 || { echo "EXIT:1 (pod install)" >>"$LOG"; return 1; }
+  # RN's prebuilt check (rncore.rb / rndependencies.rb) is a single untimed `curl -I` per URL with no
+  # retry; on any hiccup it quietly builds RN from source instead. That app has no React.framework while
+  # the precompiled Expo frameworks still load it, so it dies in dyld before main() (TestFlight 130).
+  mkdir -p "$WORK"
+  local podlog="$WORK/pod-install.log" attempt
+  for attempt in 1 2 3; do
+    (( attempt == 1 )) || { rm -rf ios/Pods; echo "Retrying pod install ($attempt/3) for prebuilt React Native" >>"$LOG"; }
+    echo "Running pod install" >>"$LOG"
+    (cd ios && pod install) 2>&1 | tee "$podlog" >>"$LOG" || { echo "EXIT:1 (pod install)" >>"$LOG"; return 1; }
+    grep -q "Building from source: true" "$podlog" || break
+    echo "React Native prebuilt probe failed (pod install attempt $attempt/3); not archiving a source build" >>"$LOG"
+  done
+  if grep -q "Building from source: true" "$podlog"; then
+    echo "EXIT:1 (React Native fell back to building from source; prebuilt artifact probe failed, check the build proxy)" >>"$LOG"
+    return 1
+  fi
   # EAS writes the OTA channel into Expo.plist after prebuild (build-tools ios/expoUpdates.js);
   # prebuild itself never does, so without this the app would read the upstream default channel.
   python3 - <<'PY' || { echo "EXIT:1 (Expo.plist channel)" >>"$LOG"; return 1; }
@@ -235,6 +249,47 @@ values = [extra.get("clerk", {}).get("publishableKey"), extra.get("clerk", {}).g
 sys.exit(0 if all(isinstance(v, str) and v.strip() for v in values) else 1)
 '; then
   echo "BUILD REJECTED: $IPA lacks Clerk/relay config (check the fork-testflight env in this script or eas.json); not uploading"
+  exit 1
+fi
+# Last gate before upload: every @rpath library a Mach-O in the bundle loads must ship in the bundle.
+# Catches any prebuilt/source mismatch that slips past pod install, whatever the cause.
+if ! python3 - "$IPA" <<'PY'
+import os, subprocess, sys, tempfile, zipfile
+MAGICS = {bytes.fromhex(h) for h in ("cffaedfe", "cefaedfe", "feedfacf", "feedface", "cafebabe", "bebafeca", "cafebabf", "bfbafeca")}
+missing, count = [], 0
+with tempfile.TemporaryDirectory(prefix="ipa-link-check-") as tmp:
+    with zipfile.ZipFile(sys.argv[1]) as z:
+        z.extractall(tmp)
+    payload = os.path.join(tmp, "Payload")
+    apps = [os.path.join(payload, d) for d in os.listdir(payload) if d.endswith(".app")]
+    if len(apps) != 1:
+        print(f"expected one Payload/*.app, found {apps}")
+        sys.exit(1)
+    app = apps[0]
+    for root, _, files in os.walk(app):
+        for name in files:
+            path = os.path.join(root, name)
+            if os.path.islink(path):
+                continue
+            with open(path, "rb") as f:
+                if f.read(4) not in MAGICS:
+                    continue
+            out = subprocess.run(["otool", "-L", path], capture_output=True, text=True).stdout
+            count += 1
+            for line in out.splitlines()[1:]:
+                dep = line.strip().split(" ")[0]
+                if not dep.startswith("@rpath/"):
+                    continue
+                rel = dep[len("@rpath/"):]
+                if not (os.path.exists(os.path.join(app, "Frameworks", rel)) or os.path.exists(os.path.join(root, "Frameworks", rel))):
+                    missing.append(f"{os.path.relpath(path, app)} -> {dep}")
+print(f"ipa link check: {count} binaries, {len(missing)} unresolved @rpath references")
+for m in missing:
+    print("  MISSING", m)
+sys.exit(1 if missing else 0)
+PY
+then
+  echo "BUILD REJECTED: $IPA has unresolved @rpath references (missing frameworks); not uploading"
   exit 1
 fi
 # EAS Submit's archive upload stalls at 0% from this network; upload straight to
