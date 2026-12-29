@@ -614,6 +614,81 @@ describe("acpRegistrySnapshotReadiness", () => {
   });
 });
 
+describe("model descriptions as notices", () => {
+  const models = [
+    { id: "fast-model", name: "Fast", description: "x0.34 credits" },
+    { id: "primary-model", name: "Primary", description: "x3.31 credits" },
+    { id: "plain", name: "Plain", description: null },
+  ];
+
+  it("surfaces model descriptions as notices only when the instance opts in", () => {
+    const without = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings: decodeSettings({ agentId: "test-agent" }),
+      checkedAt: "2026-08-13T10:00:00.000Z",
+      inspection: { status: "ready", agentId: "test-agent", version: "1.0.0", distribution: "npx" },
+      probe: {
+        probe: {
+          instanceId: identity.instanceId,
+          ready: true,
+          icon: null,
+          authMethods: [],
+          models,
+          currentModelId: "fast-model",
+          configOptions: [],
+          sessionManagement: noSessionManagement,
+        },
+        slashCommands: [],
+        skills: [],
+      },
+    });
+    expect(without.models.map((model) => model.notice)).toEqual([undefined, undefined, undefined]);
+
+    const withNotices = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings: decodeSettings({ agentId: "test-agent", modelDescriptionsAsNotices: true }),
+      checkedAt: "2026-08-13T10:00:00.000Z",
+      inspection: { status: "ready", agentId: "test-agent", version: "1.0.0", distribution: "npx" },
+      probe: {
+        probe: {
+          instanceId: identity.instanceId,
+          ready: true,
+          icon: null,
+          authMethods: [],
+          models,
+          currentModelId: "fast-model",
+          configOptions: [],
+          sessionManagement: noSessionManagement,
+        },
+        slashCommands: [],
+        skills: [],
+      },
+    });
+    expect(withNotices.models.map((model) => model.notice)).toEqual([
+      "x0.34 credits",
+      "x3.31 credits",
+      undefined,
+    ]);
+
+    const live = applyAcpRegistryLiveConfiguration(
+      withNotices,
+      {
+        models: [
+          { id: "fast-model", name: "Fast", description: "x0.12 credits" },
+          { id: "plain", name: "Plain", description: null },
+        ],
+        currentModelId: "fast-model",
+        configOptions: [],
+        modelsFromModelSelect: true,
+      },
+      [],
+      withNotices.models,
+      true,
+    );
+    expect(live.models.map((model) => model.notice)).toEqual(["x0.12 credits", undefined]);
+  });
+});
+
 describe("acpRegistryProbeTtlMs", () => {
   const providerWith = (modelCount: number) =>
     ({
