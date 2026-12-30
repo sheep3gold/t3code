@@ -341,11 +341,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
           ),
         );
       const [gateway, zcode, codebuddy] = yield* Effect.all(
-        [
-          readGateway,
-          readZcode(configuredZcodeHome),
-          readCodebuddyInstances(codebuddyInstanceIds),
-        ],
+        [readGateway, readZcode(configuredZcodeHome), readCodebuddyInstances(codebuddyInstanceIds)],
         { concurrency: "unbounded" },
       );
       const historyBuckets = [
@@ -420,11 +416,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
           ),
         );
       const [gateway, zcode, codebuddy] = yield* Effect.all(
-        [
-          readGateway,
-          readZcode(configuredZcodeHome),
-          readCodebuddyInstances(codebuddyInstanceIds),
-        ],
+        [readGateway, readZcode(configuredZcodeHome), readCodebuddyInstances(codebuddyInstanceIds)],
         { concurrency: "unbounded" },
       );
       const rankingBuckets = [
@@ -495,9 +487,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
           ),
           readGateway,
           readZcode(configuredZcodeHome),
-          codebuddyHome === null
-            ? Effect.succeed(undefined)
-            : readCodebuddy(codebuddyHome),
+          codebuddyHome === null ? Effect.succeed(undefined) : readCodebuddy(codebuddyHome),
         ],
         { concurrency: "unbounded" },
       );
