@@ -160,6 +160,44 @@ describe("codebuddy session usage", () => {
         ["2026-12-29", "codebuddy", "hy4.1-flash"],
       ]);
 
+      // A sibling CodeBuddy instance reads its own config dir and tags its
+      // buckets with its own instance id, so the two cards never merge.
+      const sibling = await makeTempDir();
+      try {
+        const siblingProjects = NodePath.join(sibling, "projects", "proj-s");
+        await NodeFSP.mkdir(siblingProjects, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(siblingProjects, "s3.jsonl"),
+          `${callRecord({
+            at: "2026-12-29T01:00:00Z",
+            requestModelId: "hy4.1-flash",
+            prompt: 300,
+            completion: 100,
+          })}\n`,
+        );
+        const siblingSnapshot = await readCodebuddyUsage({ codebuddyHome: sibling, nowMs });
+        assert.strictEqual(
+          foldCodebuddyInstanceUsage(siblingSnapshot, "2026-12-29" as UsageDay)?.allTimeTokens,
+          400,
+        );
+        assert.deepStrictEqual(
+          codebuddyUsageBuckets(
+            siblingSnapshot,
+            "2026-12-23" as UsageDay,
+            "2026-12-29" as UsageDay,
+            "codebuddy_sheep3gold",
+          ).map((b) => [b.provider, b.model]),
+          [["codebuddy_sheep3gold", "hy4.1-flash"]],
+        );
+        // Each home keeps its own cache entry: the primary home's snapshot is untouched.
+        assert.strictEqual(
+          (await readCodebuddyUsage({ codebuddyHome: dir, nowMs })).rows.length,
+          3,
+        );
+      } finally {
+        await NodeFSP.rm(sibling, { recursive: true, force: true });
+      }
+
       assert.isTrue(isCodebuddyUsageInstance("codebuddy"));
       assert.isTrue(isCodebuddyUsageInstance("custom", "/home/ubuntu/.local/bin/codebuddy-acp"));
       assert.isFalse(isCodebuddyUsageInstance("kiro", "/usr/bin/kiro-cli"));

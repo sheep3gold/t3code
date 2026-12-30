@@ -314,13 +314,14 @@ export function codebuddyUsageBuckets(
   snapshot: CodebuddyUsageSnapshot,
   sinceDay: UsageDay,
   untilDay: UsageDay,
+  providerId = "codebuddy",
 ): UsageFoldBucket[] {
   const buckets: UsageFoldBucket[] = [];
   for (const row of snapshot.rows) {
     if (row.day < sinceDay || row.day > untilDay) continue;
     buckets.push({
       day: row.day,
-      provider: "codebuddy",
+      provider: providerId,
       model: row.model,
       totals: {
         uncachedInputTokens: row.uncachedInputTokens,
