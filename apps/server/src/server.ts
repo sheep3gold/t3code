@@ -241,6 +241,8 @@ import * as HostEnrollment from "./cloud/HostEnrollment.ts";
 import * as ConnectReachability from "./cloud/ConnectReachability.ts";
 import { pendingServiceUpdateExists } from "./cloud/updateHandoff.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
+import * as AccountSignIn from "./cloud/AccountSignIn.ts";
+import * as CloudConnectRenewal from "./cloud/ConnectRenewal.ts";
 import * as CloudManagedEndpointRuntime from "./cloud/ManagedEndpointRuntime.ts";
 import * as RelayClientLedger from "./cloud/RelayClientLedger.ts";
 import {
@@ -1055,7 +1057,11 @@ const layerMakeRoutes = Layer.mergeAll(
   ForkUsageHttp.layer,
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
-      Layer.provide(AuthHttp.layer),
+      Layer.provide(
+        AuthHttp.layer.pipe(
+          Layer.provide(CloudConnectRenewal.layer.pipe(Layer.provide(AccountSignIn.layer))),
+        ),
+      ),
       Layer.provide(McpOAuthHttp.layer.pipe(Layer.provide(McpOAuth.layer))),
       Layer.provide(PeerClientPairingHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
       Layer.provide(CloudHttp.layer),
