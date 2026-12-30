@@ -8,6 +8,7 @@ import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
   UsageReadError,
   type UsageBucket,
+  type UsageDay,
   type UsageInstanceUsage,
 } from "@t3tools/contracts/usage";
 import * as DateTime from "effect/DateTime";
@@ -241,34 +242,58 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
       }
       return undefined;
     })();
-    const configuredCodebuddyHome = (() => {
-      if (settings === null) return undefined;
-      for (const [instanceId, instance] of Object.entries(settings.providerInstances)) {
-        const commandPath = ((instance?.config ?? {}) as { commandPath?: unknown }).commandPath;
-        if (
-          !isCodebuddyUsageInstance(
-            instanceId,
-            typeof commandPath === "string" ? commandPath : undefined,
-          )
-        ) {
-          continue;
-        }
-        for (const name of ["CODEBUDDY_CONFIG_DIR", "CODEBUDDY_HOME"]) {
-          const envEntry = instance?.environment?.find((entry) => entry.name === name);
-          if (typeof envEntry?.value === "string" && envEntry.value.trim().length > 0) {
-            return envEntry.value.trim();
-          }
+    // Each CodeBuddy instance keeps its own CLI home (CODEBUDDY_CONFIG_DIR);
+    // only the primary `codebuddy` instance may fall back to ~/.codebuddy, so a
+    // sibling instance without its own home never re-counts the same files.
+    const codebuddyHomeForInstance = (instanceId: string): string | null | undefined => {
+      if (!isCodebuddyUsageInstance(instanceId, commandPathForInstance(instanceId))) return null;
+      const instance = settings?.providerInstances[instanceId as never];
+      for (const name of ["CODEBUDDY_CONFIG_DIR", "CODEBUDDY_HOME"]) {
+        const envEntry = instance?.environment?.find((entry) => entry.name === name);
+        if (typeof envEntry?.value === "string" && envEntry.value.trim().length > 0) {
+          return envEntry.value.trim();
         }
       }
-      return undefined;
+      return instanceId === "codebuddy" ? undefined : null;
+    };
+    const codebuddyInstanceIds = (() => {
+      const ids = new Set<string>();
+      if (settings !== null) {
+        for (const instanceId of Object.keys(settings.providerInstances)) {
+          if (codebuddyHomeForInstance(instanceId) !== null) ids.add(instanceId);
+        }
+      }
+      if (!ids.has("codebuddy") && codebuddyHomeForInstance("codebuddy") !== null) {
+        ids.add("codebuddy");
+      }
+      return [...ids];
     })();
+    const readCodebuddyInstances = (instanceIds: readonly string[]) =>
+      Effect.forEach(
+        instanceIds,
+        (instanceId) => {
+          const home = codebuddyHomeForInstance(instanceId);
+          return readCodebuddy(home === null ? undefined : home).pipe(
+            Effect.map((snapshot) => [instanceId, snapshot] as const),
+          );
+        },
+        { concurrency: "unbounded" },
+      ).pipe(Effect.map((entries) => new Map<string, CodebuddyUsageSnapshot>(entries)));
+    const codebuddyBucketsFrom = (
+      snapshots: ReadonlyMap<string, CodebuddyUsageSnapshot>,
+      sinceDay: UsageDay,
+      untilDay: UsageDay,
+    ) =>
+      [...snapshots].flatMap(([instanceId, snapshot]) =>
+        codebuddyUsageBuckets(snapshot, sinceDay, untilDay, instanceId),
+      );
     const withInstanceUsage = (
       instanceId: string,
       driver: string,
       official: UsageInstanceUsage | { readonly available: false },
       gateway: GatewayUsageSnapshot,
       zcode: ZcodeUsageSnapshot,
-      codebuddy: CodebuddyUsageSnapshot,
+      codebuddy: CodebuddyUsageSnapshot | undefined,
     ): UsageInstanceUsage | { readonly available: false } => {
       const base = mergeInstanceUsage(
         usageOrCounted(instanceId, driver, official),
@@ -277,9 +302,9 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
       const withZcode = isZcodeUsageInstance(instanceId, commandPathForInstance(instanceId))
         ? mergeInstanceUsage(base, foldZcodeInstanceUsage(zcode, countedToday))
         : base;
-      return isCodebuddyUsageInstance(instanceId, commandPathForInstance(instanceId))
-        ? mergeInstanceUsage(withZcode, foldCodebuddyInstanceUsage(codebuddy, countedToday))
-        : withZcode;
+      return codebuddy === undefined
+        ? withZcode
+        : mergeInstanceUsage(withZcode, foldCodebuddyInstanceUsage(codebuddy, countedToday));
     };
 
     if (scope === "history") {
@@ -316,14 +341,18 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
           ),
         );
       const [gateway, zcode, codebuddy] = yield* Effect.all(
-        [readGateway, readZcode(configuredZcodeHome), readCodebuddy(configuredCodebuddyHome)],
+        [
+          readGateway,
+          readZcode(configuredZcodeHome),
+          readCodebuddyInstances(codebuddyInstanceIds),
+        ],
         { concurrency: "unbounded" },
       );
       const historyBuckets = [
         ...withCountedTurns(scanned?.buckets ?? []),
         ...gatewayUsageBuckets(gateway, sinceDay, untilDay),
         ...zcodeUsageBuckets(zcode, sinceDay, untilDay),
-        ...codebuddyUsageBuckets(codebuddy, sinceDay, untilDay),
+        ...codebuddyBucketsFrom(codebuddy, sinceDay, untilDay),
       ];
       const daily = foldDailyUsage(historyBuckets, sinceDay, untilDay);
       const byProvider = foldDailyUsageByProvider(historyBuckets, sinceDay, untilDay);
@@ -391,14 +420,18 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
           ),
         );
       const [gateway, zcode, codebuddy] = yield* Effect.all(
-        [readGateway, readZcode(configuredZcodeHome), readCodebuddy(configuredCodebuddyHome)],
+        [
+          readGateway,
+          readZcode(configuredZcodeHome),
+          readCodebuddyInstances(codebuddyInstanceIds),
+        ],
         { concurrency: "unbounded" },
       );
       const rankingBuckets = [
         ...withCountedTurns(scanned?.buckets ?? []),
         ...gatewayUsageBuckets(gateway, sinceDay, untilDay),
         ...zcodeUsageBuckets(zcode, sinceDay, untilDay),
-        ...codebuddyUsageBuckets(codebuddy, sinceDay, untilDay),
+        ...codebuddyBucketsFrom(codebuddy, sinceDay, untilDay),
       ];
       return HttpServerResponse.jsonUnsafe({
         timeZone: PROVIDER_USAGE_HISTORY_TIME_ZONE,
@@ -444,6 +477,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
       }
       // Attribution is best-effort: a scan failure must not blank the quota
       // windows the caller can still use.
+      const codebuddyHome = codebuddyHomeForInstance(provider.instanceId);
       const [limits, instancesSummary, gateway, zcode, codebuddy] = yield* Effect.all(
         [
           settings === null
@@ -461,7 +495,9 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
           ),
           readGateway,
           readZcode(configuredZcodeHome),
-          readCodebuddy(configuredCodebuddyHome),
+          codebuddyHome === null
+            ? Effect.succeed(undefined)
+            : readCodebuddy(codebuddyHome),
         ],
         { concurrency: "unbounded" },
       );
@@ -572,7 +608,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
         readGemma,
         readGateway,
         readZcode(configuredZcodeHome),
-        readCodebuddy(configuredCodebuddyHome),
+        readCodebuddyInstances(codebuddyInstanceIds),
       ],
       {
         concurrency: "unbounded",
@@ -597,7 +633,7 @@ const layerProviderUsageSummaryRoute = HttpRouter.add(
                 usageByInstance.get(provider.instanceId) ?? { available: false },
                 gateway,
                 zcode,
-                codebuddy,
+                codebuddy.get(provider.instanceId),
               ),
         usageLimits:
           local && gemma
