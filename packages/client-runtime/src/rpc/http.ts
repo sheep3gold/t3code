@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts/environmentHttp";
 import { ForkTranslationHttpApi } from "@t3tools/contracts/translate";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
+import { readPlainHttpUrl } from "@t3tools/shared/url";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -124,6 +125,8 @@ export const layerRemoteHttpClient = (
   );
 
 const remoteApiBaseUrl = (httpBaseUrl: string): string => {
+  const plain = readPlainHttpUrl(httpBaseUrl);
+  if (plain !== null) return `${plain.origin}/`;
   const url = new URL(httpBaseUrl);
   url.pathname = "/";
   url.search = "";
